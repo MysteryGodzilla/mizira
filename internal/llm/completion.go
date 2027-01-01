@@ -6,7 +6,9 @@ package llm
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/alexschlessinger/pollytool/llm"
 	"github.com/alexschlessinger/pollytool/messages"
@@ -421,7 +423,7 @@ func Complete(ctx irc.ChatContextInterface, msg string) (<-chan string, error) {
 		defer close(output)
 		// If the backend did not commit the exchange, still record the question.
 		defer func() {
-			commitExchange(session, takePending(req))
+			commitExchange(ctx, session, takePending(req))
 			MaybeFold(cfg, session)
 		}()
 		defer postedActions.Delete(ctx.GetRequestID())
@@ -543,17 +545,24 @@ func takePending(req *CompletionRequest) []messages.ChatMessage {
 
 // commitExchange appends a finished request's messages to the session as
 // one contiguous block, in completion order, with bulky tool traffic trimmed.
-func commitExchange(session sessions.Session, msgs []messages.ChatMessage) {
+//
+// A cancelled request commits nothing. That is checked under the lock: +reset cancels and then clears
+// under it, so an exchange is either cleared or never written.
+func commitExchange(ctx context.Context, session sessions.Session, msgs []messages.ChatMessage) bool {
 	if session == nil || len(msgs) == 0 {
-		return
+		return false
 	}
 	mu := core.CommitLock(session)
 	mu.Lock()
 	defer mu.Unlock()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
 	now := time.Now().Unix()
 	for _, m := range msgs {
 		session.AddMessage(stampTime(trimForHistory(m), now))
 	}
+	return true
 }
 
 // stampTime records when a message entered history, for the operator page. Metadata is never sent

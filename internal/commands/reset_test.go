@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alexschlessinger/pollytool/messages"
+
 	"B4reMetal/metald/internal/config"
+	"B4reMetal/metald/internal/core"
 	mocktest "B4reMetal/metald/internal/testing"
 )
 
@@ -159,5 +162,25 @@ func TestResetLeavesModelAloneWhenDefaultUnknown(t *testing.T) {
 
 	if got := ctx.GetConfig().Model.Model; got != "openai/cydonia-24b" {
 		t.Errorf("model must be untouched when the default is unknown, got: %s", got)
+	}
+}
+
+// A request that writes its exchange in the moment before it is cancelled leaves nothing behind.
+func TestResetClearsWhatACancelledRequestJustWrote(t *testing.T) {
+	sys := mocktest.NewMockSystem()
+	session, _ := sys.SessionStore.Get("net/#late")
+	ctx := mocktest.NewMockContext().WithSystem(sys).WithSession(session)
+	done := core.Requests().Track(ctx.GetLockKey(), "late", "alice", func() {
+		session.AddMessage(messages.ChatMessage{Role: messages.MessageRoleUser, Content: "(nick:alice) too late"})
+	})
+	defer done()
+	r := ResetConversation(ctx.GetConfig(), ctx.GetSystem(), session, ctx.GetLockKey(), "", "bob", ctx.GetLogger())
+	if r.Cancelled != 1 {
+		t.Errorf("cancelled %d requests, want 1", r.Cancelled)
+	}
+	for _, m := range session.GetHistory() {
+		if m.Role == messages.MessageRoleUser {
+			t.Errorf("history has %q after the reset", m.Content)
+		}
 	}
 }

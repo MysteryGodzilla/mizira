@@ -5,11 +5,14 @@
 package llm
 
 import (
+	"context"
 	"sync"
 	"testing"
 
 	"github.com/alexschlessinger/pollytool/messages"
 	"github.com/alexschlessinger/pollytool/sessions"
+
+	"B4reMetal/metald/internal/core"
 )
 
 func newSession(t *testing.T) sessions.Session {
@@ -37,8 +40,8 @@ func TestOverlappingExchangesCommitAsBlocks(t *testing.T) {
 	setPending(reqA, user("(nick:alice) question A"))
 	setPending(reqB, user("(nick:bob) question B"))
 
-	commitExchange(s, append(takePending(reqB), asst("answer B")))
-	commitExchange(s, append(takePending(reqA), asst("answer A")))
+	commitExchange(context.Background(), s, append(takePending(reqB), asst("answer B")))
+	commitExchange(context.Background(), s, append(takePending(reqA), asst("answer A")))
 
 	var got []string
 	for _, m := range s.GetHistory() {
@@ -75,7 +78,7 @@ func TestConcurrentCommitsStayContiguous(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			tag := string(rune('a' + i))
-			commitExchange(s, []messages.ChatMessage{user(tag), asst(tag), asst(tag)})
+			commitExchange(context.Background(), s, []messages.ChatMessage{user(tag), asst(tag), asst(tag)})
 		}(i)
 	}
 	wg.Wait()
@@ -91,6 +94,30 @@ func TestConcurrentCommitsStayContiguous(t *testing.T) {
 	for i := 0; i < len(h); i += 3 {
 		if h[i].Role != messages.MessageRoleUser || h[i+1].Content != h[i].Content || h[i+2].Content != h[i].Content {
 			t.Fatalf("block at %d interleaved: %q %q %q", i, h[i].Content, h[i+1].Content, h[i+2].Content)
+		}
+	}
+}
+
+// +reset cancels and then clears. A request that passed its last check before that and was waiting to
+// write put the old conversation back.
+func TestACancelledRequestWaitingToCommitWritesNothing(t *testing.T) {
+	s := newSession(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	mu := core.CommitLock(s)
+	mu.Lock()
+	committed := make(chan bool)
+	go func() {
+		committed <- commitExchange(ctx, s, []messages.ChatMessage{user("(nick:alice) hi"), asst("hello")})
+	}()
+	cancel()
+	s.Clear()
+	mu.Unlock()
+	if <-committed {
+		t.Error("the cancelled exchange was reported as written")
+	}
+	for _, m := range s.GetHistory() {
+		if m.Role != messages.MessageRoleSystem {
+			t.Errorf("history has %q after the reset", m.Content)
 		}
 	}
 }

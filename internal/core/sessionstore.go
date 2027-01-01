@@ -5,10 +5,10 @@
 package core
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alexschlessinger/pollytool/messages"
@@ -28,6 +28,8 @@ type PersistentSessionStore struct {
 	dirty    sync.Map // key -> struct{}
 	// prompt replaces defaults.SystemPrompt once the operator's prompt changes at runtime.
 	prompt sync.Map // "" -> string
+	// failing is set while saves fail, so a full disk is logged once and not every flush.
+	failing atomic.Bool
 }
 
 // PersistentSession is a session whose changes are queued for writing.
@@ -134,7 +136,7 @@ func (p *PersistentSession) Clear() {
 // Key is the store key this session is saved under.
 func (p *PersistentSession) Key() string { return p.key }
 
-// Flush writes every changed session now.
+// Flush writes every changed session now. One that can't be written stays queued for the next flush.
 func (s *PersistentSessionStore) Flush() {
 	s.dirty.Range(func(k, _ any) bool {
 		key := k.(string)
@@ -143,13 +145,22 @@ func (s *PersistentSessionStore) Flush() {
 		if !ok {
 			return true
 		}
-		s.save(key, w.(*PersistentSession).GetHistory())
+		if err := s.save(key, w.(*PersistentSession).GetHistory()); err != nil {
+			s.dirty.Store(key, struct{}{})
+			if !s.failing.Swap(true) {
+				slog.Error("session_save_failed", "key", key, "error", err.Error())
+			}
+			return true
+		}
+		if s.failing.Swap(false) {
+			slog.Info("session_save_recovered", "key", key)
+		}
 		return true
 	})
 }
 
 // save writes one history, leaving out the system prompt, which always comes from current config.
-func (s *PersistentSessionStore) save(key string, history []messages.ChatMessage) {
+func (s *PersistentSessionStore) save(key string, history []messages.ChatMessage) error {
 	var convo []messages.ChatMessage
 	for _, m := range history {
 		if m.Role != messages.MessageRoleSystem {
@@ -158,30 +169,41 @@ func (s *PersistentSessionStore) save(key string, history []messages.ChatMessage
 	}
 	raw, err := json.Marshal(convo)
 	if err != nil {
-		slog.Warn("session_save_failed", "key", key, "error", err.Error())
-		return
+		return err
 	}
 	s.db.mu.Lock()
 	defer s.db.mu.Unlock()
-	if _, err := s.db.db.Exec(
+	_, err = s.db.db.Exec(
 		`INSERT INTO sessions(key, history, updated) VALUES(?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET history = excluded.history, updated = excluded.updated`,
-		key, string(raw), time.Now().Unix()); err != nil {
-		slog.Warn("session_save_failed", "key", key, "error", err.Error())
-	}
+		key, string(raw), time.Now().Unix())
+	return err
 }
 
-// Run flushes changed sessions until ctx ends, then flushes once more.
-func (s *PersistentSessionStore) Run(ctx context.Context) {
-	t := time.NewTicker(sessionFlushInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			s.Flush()
-			return
-		case <-t.C:
-			s.Flush()
+// KeepSaving flushes changed sessions in the background until the returned stop is called. stop waits
+// up to drain for requests still running, which may yet write their last exchange, then flushes once
+// more.
+func (s *PersistentSessionStore) KeepSaving(drain time.Duration) (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(sessionFlushInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-t.C:
+				s.Flush()
+			}
 		}
+	}()
+	return func() {
+		if !Drain(drain) {
+			slog.Warn("requests_still_running_at_shutdown", "requests", len(InflightRequests()))
+		}
+		close(quit)
+		<-done
+		s.Flush()
 	}
 }

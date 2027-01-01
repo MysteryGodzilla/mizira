@@ -5,6 +5,7 @@
 package llm
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func TestCommittedMessagesHaveTimes(t *testing.T) {
 	thinking := map[string]any{"other": "kept"}
 	reply := messages.ChatMessage{Role: messages.MessageRoleAssistant, Content: "hi", Metadata: thinking}
 	before := time.Now().Unix()
-	commitExchange(s, []messages.ChatMessage{um("(nick:bob) hello"), reply})
+	commitExchange(context.Background(), s, []messages.ChatMessage{um("(nick:bob) hello"), reply})
 
 	h := s.GetHistory()
 	for _, m := range h[1:] {

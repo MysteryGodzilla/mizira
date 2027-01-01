@@ -28,6 +28,10 @@ import (
 )
 
 // Run starts the IRC bot with the given configuration
+// shutdownDrain is how long a shutdown waits for cancelled requests to finish. The keeper kills the bot
+// after its stoptimeout (30s by default).
+const shutdownDrain = 10 * time.Second
+
 func Run(ctx context.Context, cfg *config.Configuration) error {
 	level := cfg.Bot.LogLevel
 	if cfg.Bot.Verbose {
@@ -80,13 +84,13 @@ func Run(ctx context.Context, cfg *config.Configuration) error {
 
 	sys := NewSystem(cfg)
 
-	// Write changed conversations to disk until shutdown, then once more before returning.
+	// Write changed conversations to disk until shutdown, then once more when the last request is done.
+	ctx, cancel := context.WithCancel(ctx)
+	defer core.CheckpointStores()
 	if ps, ok := sys.GetSessionStore().(*core.PersistentSessionStore); ok {
-		flushCtx, stopFlush := context.WithCancel(ctx)
-		flushed := make(chan struct{})
-		go func() { ps.Run(flushCtx); close(flushed) }()
-		defer func() { stopFlush(); <-flushed }()
+		defer ps.KeepSaving(shutdownDrain)()
 	}
+	defer cancel()
 	go llm.RunChatLogPruner(ctx, cfg.Session.HistoryDays)
 
 	cmdRegistry := newCommandRegistry()
