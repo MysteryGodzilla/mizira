@@ -9,23 +9,25 @@ export class Feed {
   offline = $state(false);
 
   start(): () => void {
-    const timers: ReturnType<typeof setInterval>[] = [];
-    const poll = () => {
-      const refresh = async () => {
-        try {
-          this.now = await api.now();
-          this.queue = (await api.queue()).queue;
-          this.offline = false;
-        } catch { this.offline = true; }
-      };
-      void refresh();
-      timers.push(setInterval(refresh, 5000));
+    let polling: ReturnType<typeof setInterval> | undefined;
+    const refresh = async () => {
+      try {
+        this.now = await api.now();
+        this.queue = (await api.queue()).queue;
+        this.offline = false;
+      } catch { this.offline = true; }
     };
+    const up = () => { clearInterval(polling); polling = undefined; };
     const stop = events({
       now: (n) => { this.now = n; this.offline = false; },
       queue: (q) => { this.queue = q.queue; },
-      closed: poll,
+      up,
+      down: () => {
+        if (polling !== undefined) return;
+        void refresh();
+        polling = setInterval(refresh, 5000);
+      },
     });
-    return () => { stop(); timers.forEach(clearInterval); };
+    return () => { stop(); up(); };
   }
 }

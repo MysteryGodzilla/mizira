@@ -39,6 +39,10 @@ export class LivePlayer {
   /** Where each buffered segment ends on the element's timeline, for placing the stamps. */
   private ends = new Map<string, number>();
   private polling: ReturnType<typeof setInterval> | undefined;
+  /** A start waiting for the station to come back. */
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  /** Counts teardowns, so an interrupted play() isn't taken for a refused one. */
+  private attempt = 0;
   /** For debugInfo: whether `source` carries sound. */
   private probe: AnalyserNode | undefined;
 
@@ -83,6 +87,7 @@ export class LivePlayer {
   toggle() { this.playing ? this.stop() : this.start(); }
 
   start() {
+    this.teardown();
     this.playing = true;
     this.segments.clear();
     this.ends.clear();
@@ -109,11 +114,18 @@ export class LivePlayer {
       this.audio.src = this.url;
     }
     this.connectAnalysis();
-    this.audio.play().catch(() => this.stop());
+    const attempt = this.attempt;
+    this.audio.play().catch(() => { if (attempt === this.attempt) this.stop(); });
   }
 
   stop() {
     this.playing = false;
+    this.teardown();
+  }
+
+  private teardown() {
+    this.attempt++;
+    clearTimeout(this.retry);
     clearInterval(this.polling);
     this.hls?.destroy();
     this.hls = null;
@@ -220,9 +232,10 @@ export class LivePlayer {
 
   private recover(type: string) {
     if (type === Hls.ErrorTypes.MEDIA_ERROR) return this.hls?.recoverMediaError();
-    // Network trouble (the station restarting, a lost connection): start again at the live edge.
-    this.stop();
-    setTimeout(() => this.start(), 3000);
+    // Network trouble (the station restarting, a lost connection): start again at the live edge. Still
+    // "playing" meanwhile, so the button stays Stop.
+    this.teardown();
+    this.retry = setTimeout(() => this.start(), 3000);
   }
 
   private async fetchMarks() {
