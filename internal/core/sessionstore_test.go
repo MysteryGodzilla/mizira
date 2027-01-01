@@ -40,6 +40,36 @@ func onDisk(t *testing.T, path, key string) []string {
 	return out
 }
 
+// Two requests right after a restart: the second got the session before its history was in it.
+func TestARacingFirstRequestWaitsForTheHistory(t *testing.T) {
+	store, db, _ := savedStore(t)
+	saved, _ := store.Get("net/#test")
+	saved.AddMessage(messages.ChatMessage{Role: messages.MessageRoleUser, Content: "(nick:alice) hi"})
+	store.Flush()
+
+	restarted := NewPersistentSessionStore(db, &sessions.Metadata{})
+	db.mu.Lock() // the first restore waits here
+	got := make(chan int, 2)
+	for range 2 {
+		go func() {
+			sess, _ := restarted.Get("net/#test")
+			got <- len(sess.GetHistory())
+		}()
+	}
+	select {
+	case n := <-got:
+		t.Errorf("a request went on with %d messages while the history was loading", n)
+		got <- n
+	case <-time.After(50 * time.Millisecond):
+	}
+	db.mu.Unlock()
+	for range 2 {
+		if n := <-got; n != 1 {
+			t.Errorf("history has %d messages, want 1", n)
+		}
+	}
+}
+
 func TestAFailedSaveIsTriedAgain(t *testing.T) {
 	store, db, path := savedStore(t)
 	s, _ := store.Get("net/#chat")

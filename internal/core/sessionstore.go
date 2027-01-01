@@ -35,8 +35,9 @@ type PersistentSessionStore struct {
 // PersistentSession is a session whose changes are queued for writing.
 type PersistentSession struct {
 	sessions.Session
-	key   string
-	store *PersistentSessionStore
+	key     string
+	store   *PersistentSessionStore
+	restore sync.Once
 }
 
 // NewPersistentSessionStore wraps an in-memory store around db. defaults.TTL and
@@ -50,32 +51,23 @@ func NewPersistentSessionStore(db *ContextDB, defaults *sessions.Metadata) *Pers
 
 // Get returns the session for key, restoring its saved history the first time it is asked for.
 func (s *PersistentSessionStore) Get(key string) (sessions.Session, error) {
-	if w, ok := s.wrappers.Load(key); ok {
-		sess := w.(*PersistentSession)
-		// Touch the inner session so its last-used time moves.
-		if _, err := s.inner.Get(key); err != nil {
-			return nil, err
-		}
-		return sess, nil
-	}
-
+	// Also moves the inner session's last-used time.
 	inner, err := s.inner.Get(key)
 	if err != nil {
 		return nil, err
 	}
-	w := &PersistentSession{Session: inner, key: key, store: s}
-	actual, loaded := s.wrappers.LoadOrStore(key, w)
-	if loaded {
-		return actual.(*PersistentSession), nil
-	}
-	if p, ok := s.prompt.Load(""); ok {
-		withPrompt(inner, p.(string))
-	}
-
-	for _, m := range s.load(key) {
-		inner.AddMessage(m)
-	}
-	return w, nil
+	w, _ := s.wrappers.LoadOrStore(key, &PersistentSession{Session: inner, key: key, store: s})
+	sess := w.(*PersistentSession)
+	// Everyone waits for it: a request racing the first one saw an empty history.
+	sess.restore.Do(func() {
+		if p, ok := s.prompt.Load(""); ok {
+			withPrompt(sess.Session, p.(string))
+		}
+		for _, m := range s.load(key) {
+			sess.Session.AddMessage(m)
+		}
+	})
+	return sess, nil
 }
 
 // load reads a saved history, or nothing if there is none or it will not parse.
