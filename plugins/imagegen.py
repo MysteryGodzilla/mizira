@@ -172,7 +172,7 @@ def check_style(name: str, editing: bool, reference: bool = False, admin: bool =
         return None, ""
     if style["kind"] != "draw" and not editing:
         return None, (f"Not done: {name} restyles an existing picture. Call again with that picture's "
-                      "image_url (usually the latest one you posted), or offer to draw one first.")
+                      "image_url (usually the latest one you posted), or without a style to draw a new one.")
     if style["kind"] == "edit2" and not admin:
         # The second picture is fetched from wherever its link points, which shows the bot's address.
         return None, f"Not allowed: {name} is for admins only right now. It isn't a usage limit."

@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/alexschlessinger/pollytool/messages"
 	"github.com/alexschlessinger/pollytool/tools"
 
 	"B4reMetal/metald/internal/core"
@@ -74,6 +75,13 @@ func (p *PicturePeopleTool) Execute(ctx context.Context, args map[string]any) (s
 			} else if unaskedDrawStyle(style, asked) {
 				delete(args, "style")
 				chatCtx.GetLogger().Info("picture_style_dropped", "style", style, "reason", "not in the request")
+			}
+			var history []messages.ChatMessage
+			if session := chatCtx.GetSession(); session != nil {
+				history = session.GetHistory()
+			}
+			if did := mendEditStyle(args, asked, history); did != "" {
+				chatCtx.GetLogger().Info("picture_style_mended", "style", style, "did", did)
 			}
 		}
 		request := speakerNamed(selfNamed(asked, self), chatCtx.GetSource())
@@ -195,15 +203,9 @@ func unaskedSelf(network, prompt, request, self, speaker string) string {
 var clauseWord = regexp.MustCompile(`[^,.;]+[,.;]*\s*`)
 
 // unaskedDrawStyle reports whether style is a drawing style the request doesn't name ("pc-98" names
-// pc98): she put the last picture's style on "draw baremetal". Edit styles are left to the tool.
+// pc98): she put the last picture's style on "draw bob". Edit styles: mendEditStyle.
 func unaskedDrawStyle(style, request string) bool {
-	styles, _ := core.ParseImageStyles(os.Getenv("IMAGE_STYLES"))
-	for _, s := range styles {
-		if s.Name == style && s.Kind == "draw" {
-			return !saysStyle(request, s.Name)
-		}
-	}
-	return false
+	return styleKind(style) == "draw" && !saysStyle(request, style)
 }
 
 // namedStyle is the one style the request names, or "" for none or several.

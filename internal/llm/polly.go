@@ -665,6 +665,9 @@ func (h *callbackHandler) onToolEnd(tc messages.ChatMessageToolCall, result stri
 	if isToolRefusal(result) {
 		h.refusals[tc.Name]++
 	}
+	if strings.HasSuffix(result, irc.DontRetry) {
+		h.refusals[tc.Name] = maxToolRefusals
+	}
 
 	// The reply may link to what this tool returned.
 	learnOwnHosts(result)
@@ -715,7 +718,7 @@ const maxToolRefusals = 2
 // tool at all.
 const maxRepeats = 2
 
-// approveToolCalls denies calls to a tool that has already refused this request twice.
+// approveToolCalls denies calls to a tool that has already refused this request twice, or for good.
 func (h *callbackHandler) approveToolCalls(calls []messages.ChatMessageToolCall) []bool {
 	ok := make([]bool, len(calls))
 	// Told twice it had already run a once-per-request tool, the model called it again and again

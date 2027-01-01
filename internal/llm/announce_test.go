@@ -5,6 +5,7 @@
 package llm
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -163,6 +164,22 @@ func TestRefusedUnseenToolIsSilent(t *testing.T) {
 	h.onToolStart([]messages.ChatMessageToolCall{{Name: "irc__slap"}})
 	if h.silent() {
 		t.Fatal("a slap is its own answer")
+	}
+}
+
+// Another bot's line got seven refused picture calls in one turn: the tool only draws for people.
+func TestARefusalForGoodEndsThatToolsTurn(t *testing.T) {
+	bot := mocktest.NewMockContext().WithSource("botty")
+	bot.BotLine = true
+	refusal, _ := irc.NewPeopleOnlyTool(namedTool{name: "imagegen__picture"}).Execute(irc.InjectContext(context.Background(), bot), nil)
+	h := newCallbackHandler(bot, irc.NewChunker(make(chan string, 10), 350), bot.GetConfig())
+	calls := []messages.ChatMessageToolCall{{Name: irc.ClaimTool[irc.ClaimDraw]}, {Name: "memory__recall"}}
+	h.onToolEnd(calls[0], refusal, time.Millisecond, nil)
+	if ok := h.approveToolCalls(calls); ok[0] || !ok[1] {
+		t.Errorf("after %q: allowed %v, want only the other tool", refusal, ok)
+	}
+	if h.drawFailed != "only people can ask for this, not other bots" {
+		t.Errorf("the channel would read %q", h.drawFailed)
 	}
 }
 

@@ -108,7 +108,7 @@ func TestPeopleOnlyToolRefusesBots(t *testing.T) {
 	bot.BotLine, bot.BotTag = true, "[botty]"
 	rec := &argsRecorder{}
 	got, err := NewPeopleOnlyTool(rec).Execute(InjectContext(context.Background(), bot), map[string]any{})
-	if err != nil || rec.got != nil || !strings.Contains(got, "not for other bots (botty)") {
+	if err != nil || rec.got != nil || !strings.Contains(got, "not other bots. botty is a bot") {
 		t.Fatalf("bot line: ran=%v reply=%q err=%v", rec.got != nil, got, err)
 	}
 	person := mocktest.NewMockContext().WithSource("alice")
