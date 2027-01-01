@@ -5,8 +5,6 @@
 import sys
 import json
 import requests
-import urllib3
-urllib3.disable_warnings()
 
 def print_schema():
     schema = {
@@ -41,7 +39,7 @@ def getsummary(user,topic):
 
     
     try:
-        response = requests.get(DOCUMENT_URL, headers=headers, verify=False)
+        response = requests.get(DOCUMENT_URL, headers=headers, timeout=15)
         if response.status_code == 200:
            try:
                 response_data = response.json()

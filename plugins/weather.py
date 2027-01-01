@@ -33,7 +33,7 @@ def get_current_weather(lat, lon):
     headers = {
         'User-Agent': 'weather_script'
     }
-    points_response = requests.get(points_url, headers=headers)
+    points_response = requests.get(points_url, headers=headers, timeout=15)
     if points_response.status_code != 200:
         return f"Error: Unable to fetch point metadata (status code: {points_response.status_code})"
     
@@ -51,7 +51,7 @@ def get_current_weather(lat, lon):
         return "Error: Forecast URL not found in point metadata"
     
     # Step 2: Get the forecast data from the forecast URL
-    forecast_response = requests.get(forecast_url, headers=headers)
+    forecast_response = requests.get(forecast_url, headers=headers, timeout=15)
     if forecast_response.status_code == 200:
         try:
             forecast_data = forecast_response.json()
@@ -84,8 +84,10 @@ def main():
             if latitude is None or longitude is None:
                 print("Error: Missing required latitude or longitude in JSON input")
                 sys.exit(1)
-            result = get_current_weather(latitude, longitude)
-            print(result)
+            try:
+                print(get_current_weather(latitude, longitude))
+            except requests.RequestException:
+                print("Error: the weather service didn't answer")
         except json.JSONDecodeError:
             print("Error: Invalid JSON input")
             sys.exit(1)
