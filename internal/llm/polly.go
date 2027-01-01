@@ -35,7 +35,7 @@ func NewPollyLLM(config config.APIConfig) *PollyLLM {
 		"gemini":    config.GeminiKey,
 		"ollama":    config.OllamaKey,
 	}
-	return &PollyLLM{client: stableToolOrder{llm.NewMultiPass(apiKeys)}}
+	return &PollyLLM{client: fitContext{stableToolOrder{llm.NewMultiPass(apiKeys)}}}
 }
 
 // ChatCompletionStream returns a channel of string chunks for IRC output
