@@ -21,6 +21,7 @@ const (
 	maxSelfNotes    = 3   // proposals from one fold
 	selfNoteChars   = 300 // one note
 	selfNoteWhy     = 200
+	waitingMark     = "(waiting for approval)" // models copy it into their answers
 )
 
 // selfNoteLine is one answer line: "NOTE: <note> | WHY: <quote>", maybe bulleted or numbered.
@@ -71,7 +72,7 @@ func proposeSelfNotes(cfg *config.Configuration, key, transcript string) {
 	}
 	if pending, err := store.SelfNotes(network, core.SelfNotePending, 50); err == nil {
 		for _, n := range pending {
-			known = append(known, "- "+n.Text+" (waiting for approval)")
+			known = append(known, "- "+n.Text+" "+waitingMark)
 		}
 	}
 	if len(known) == 0 {
@@ -116,16 +117,42 @@ func parseSelfNotes(answer, name string) []selfNote {
 		if m == nil {
 			continue
 		}
-		text := strings.Trim(strings.TrimSpace(m[1]), `"`)
+		text, why := noteParts(m[1], m[2])
 		if text == "" || !strings.Contains(strings.ToLower(text), strings.ToLower(name)) {
 			continue
 		}
-		out = append(out, selfNote{text: clipRunes(text, selfNoteChars), why: clipRunes(strings.Trim(strings.TrimSpace(m[2]), `"`), selfNoteWhy)})
+		out = append(out, selfNote{text: clipRunes(text, selfNoteChars), why: clipRunes(why, selfNoteWhy)})
 		if len(out) == maxSelfNotes {
 			break
 		}
 	}
 	return out
+}
+
+// looseWhy is a quote the model ran on after the note, without the "|" before it.
+var looseWhy = regexp.MustCompile(`^(.+?)\s*(?:\(WHY: *(.*)\)|\bWHY: *(.*))$`)
+
+// noteParts tidies a proposed note and the quote behind it.
+func noteParts(text, why string) (string, string) {
+	if m := looseWhy.FindStringSubmatch(text); m != nil {
+		text = m[1]
+		if why == "" {
+			why = m[2] + m[3]
+		}
+	}
+	return unquote(text), unquote(why)
+}
+
+var quoteMarks = strings.NewReplacer("“", `"`, "”", `"`)
+
+// unquote drops the quote marks around the whole of s, or a lone one, and keeps those inside it.
+func unquote(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(quoteMarks.Replace(s), waitingMark, ""))
+	n := strings.Count(s, `"`)
+	if n == 1 || n == 2 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
+		s = strings.ReplaceAll(s, `"`, "")
+	}
+	return strings.TrimSpace(s)
 }
 
 func clipRunes(s string, n int) string {

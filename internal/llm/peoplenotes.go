@@ -27,6 +27,9 @@ const (
 // often drop the "WHY:".
 var peopleNoteLine = regexp.MustCompile(`(?i)^\s*(?:[-*•]|\d+[.)])?\s*FACT:\s*([^|]+?)\s*\|\s*([^|]+?)\s*(?:\|\s*(?:WHY:\s*)?(.*))?$`)
 
+// leadingPronoun starts a fact that should name its person: "He's moving" is "bob's moving".
+var leadingPronoun = regexp.MustCompile(`(?i)^(?:he|she)\b`)
+
 // proposePeopleNotes asks the model what a just-folded stretch of channel chat says about the people
 // who spoke, and records new proposals in the self-notes queue for an admin to decide. Only people
 // who spoke can be named, so the model can't file facts under anyone else, the bot or the channel.
@@ -57,7 +60,7 @@ func proposePeopleNotes(cfg *config.Configuration, key, transcript string) {
 	}
 	if pending, err := store.SelfNotes(network, core.SelfNotePending, 50); err == nil {
 		for _, n := range pending {
-			known = append(known, "- "+n.Text+" (waiting for approval)")
+			known = append(known, "- "+n.Text+" "+waitingMark)
 		}
 	}
 	if len(known) == 0 {
@@ -109,15 +112,16 @@ func parsePeopleNotes(answer string, people []string) []peopleNote {
 				subject = p
 			}
 		}
-		text := strings.Trim(strings.TrimSpace(m[2]), `"`)
+		text, why := noteParts(m[2], m[3])
 		if subject == "" || text == "" {
 			continue
 		}
+		text = leadingPronoun.ReplaceAllLiteralString(text, subject)
 		if !strings.Contains(strings.ToLower(text), strings.ToLower(subject)) {
 			text = subject + " " + text
 		}
 		out = append(out, peopleNote{subject: strings.ToLower(subject), text: clipRunes(text, selfNoteChars),
-			why: clipRunes(strings.Trim(strings.TrimSpace(m[3]), `"`), selfNoteWhy)})
+			why: clipRunes(why, selfNoteWhy)})
 		if len(out) == maxPeopleNotes {
 			break
 		}
