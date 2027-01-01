@@ -7,6 +7,7 @@ package keeper
 import (
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,9 +20,11 @@ type proc struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser // closing it asks a bot started with METALD_STOP_ON_STDIN_EOF to stop
 	done  chan struct{}
-	mu    sync.Mutex
-	code  int
-	since time.Time
+	// family is everything it started; nil where that can't be tracked.
+	family *family
+	mu     sync.Mutex
+	code   int
+	since  time.Time
 }
 
 // launch starts exe with its output appended to the log files (stderr to errLog, or to log when
@@ -30,7 +33,7 @@ func launch(exe string, args []string, dir, log, errLog string, env []string) (*
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
-	hide(cmd)
+	prepare(cmd)
 	var files []*os.File
 	open := func(path string) (*os.File, error) {
 		if path == "" {
@@ -78,6 +81,9 @@ func launch(exe string, args []string, dir, log, errLog string, env []string) (*
 		return nil, err
 	}
 	p := &proc{cmd: cmd, stdin: stdin, done: make(chan struct{}), since: time.Now()}
+	if p.family, err = adopt(cmd.Process); err != nil {
+		slog.Warn("keeper_children_untracked", "pid", cmd.Process.Pid, "error", err.Error())
+	}
 	go func() {
 		err := cmd.Wait()
 		closeAll()
@@ -112,8 +118,16 @@ func (p *proc) exitCode() int {
 	return p.code
 }
 
-// stop closes stdin and waits up to grace for the process to leave, then kills it. It reports
-// whether the process left by itself.
+// close kills what an ended process left running: a model whose server is gone would keep the GPU.
+func (p *proc) close() {
+	if p.family != nil {
+		_ = p.family.kill()
+		p.family.release()
+	}
+}
+
+// stop closes stdin and waits up to grace for the process to leave, then kills it and everything it
+// started. It reports whether the process left by itself.
 func (p *proc) stop(grace time.Duration) bool {
 	_ = p.stdin.Close()
 	select {
@@ -121,7 +135,9 @@ func (p *proc) stop(grace time.Duration) bool {
 		return true
 	case <-time.After(grace):
 	}
-	_ = p.cmd.Process.Kill()
+	if p.family == nil || p.family.kill() != nil {
+		_ = p.cmd.Process.Kill()
+	}
 	<-p.done
 	return false
 }

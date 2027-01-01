@@ -111,7 +111,15 @@ type botSettings struct {
 
 // readBotSettings reads the bot's config, and the model a console change picked (config-overrides.json
 // in its data folder), which wins over model:. llama-swap knows the model without its "openai/".
-func readBotSettings(path string) (botSettings, error) {
+// Relative paths are from bot.dir, where the bot itself runs.
+func readBotSettings(bot Bot) (botSettings, error) {
+	from := func(path string) string {
+		if filepath.IsAbs(path) {
+			return path
+		}
+		return filepath.Join(bot.Dir, path)
+	}
+	path := from(bot.Config)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return botSettings{}, err
@@ -126,14 +134,12 @@ func readBotSettings(path string) (botSettings, error) {
 		return botSettings{}, fmt.Errorf("%s: %w", path, err)
 	}
 	model := raw.Model
-	if raw.DataDir != "" {
-		if ob, err := os.ReadFile(filepath.Join(raw.DataDir, "config-overrides.json")); err == nil {
-			var o struct {
-				Model string `json:"model"`
-			}
-			if json.Unmarshal(ob, &o) == nil && o.Model != "" {
-				model = o.Model
-			}
+	if ob, err := os.ReadFile(filepath.Join(from(raw.DataDir), "config-overrides.json")); err == nil {
+		var o struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(ob, &o) == nil && o.Model != "" {
+			model = o.Model
 		}
 	}
 	if _, after, ok := strings.Cut(model, "/"); ok {

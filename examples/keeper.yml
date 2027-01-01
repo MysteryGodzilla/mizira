@@ -30,6 +30,7 @@ bot:
   exe: /usr/local/bin/metald
   config: /config/config.yml
   # args: [--consoleonly]
+  # Where the bot runs: relative paths in its config (and config: above) are from here.
   dir: /config
   log: /config/data/logs/bot.console.log
   # How long a clean stop may take before the bot is killed.

@@ -69,7 +69,7 @@ func (k *Keeper) Handler() http.Handler {
 			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			ok := matches(got, k.cfg.ControlToken)
 			if !ok && !control {
-				s, err := readBotSettings(k.cfg.Bot.Config)
+				s, err := readBotSettings(k.cfg.Bot)
 				ok = err == nil && matches(got, s.StatusToken)
 			}
 			if !ok {
