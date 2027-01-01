@@ -177,6 +177,16 @@ Plugins are optional; the bot starts with none. An enabled plugin must have ever
 
 Tools that run a safety review (`musicgen`, `videogen`, `paste`, `sandbox`) also require `SAFETY_REVIEW_PREAMBLE` unless `SAFETY_REVIEW_MODE` is `score`. `examples/chatbot.yml` lists every setting in its `env:` section, with the default text of every prompt and policy.
 
+`sandbox` refuses code that reaches for the network, but it does so by reading the code, which a determined person can get around: a Fly machine has internet access unless the app says otherwise. Block it at Fly once, for every machine of the sandbox's app; one outbound rule turns everything else off, and this one allows only a port nothing uses:
+
+```bash
+curl https://api.machines.dev/v1/apps/metald-sandbox/network_policies \
+  -H "Authorization: Bearer $FLY_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "no-egress", "selector": {"all": true}, "rules": [{"action": "allow", "direction": "egress", "ports": [{"protocol": "tcp", "port": 1}]}]}'
+```
+
+DNS lookups and IPv6 pings still get out ([Fly's network policies](https://fly.io/docs/machines/guides-examples/network-policies/) don't cover them). Check it from a machine of the app, by address: `python3 -c "import socket; socket.create_connection(('1.1.1.1', 443), 5)"` has to time out.
+
 ### File hosting
 
 Images, songs, speech and video go through one uploader, chosen with `UPLOAD_BACKEND`:
