@@ -65,8 +65,8 @@ type Keeper struct {
 	client *http.Client
 	// botEnv is added to the bot's environment; tests swap the stop switch for their fake bot's.
 	botEnv []string
-	// poll is how often waits look again.
-	poll time.Duration
+	// poll is how often waits look again, and botReady how long the bot may take to answer.
+	poll, botReady time.Duration
 
 	mu        sync.Mutex
 	state     string
@@ -81,7 +81,7 @@ type Keeper struct {
 
 func New(cfg *Config, log *slog.Logger) *Keeper {
 	return &Keeper{cfg: cfg, log: log, client: &http.Client{Timeout: 5 * time.Second},
-		botEnv: []string{"METALD_STOP_ON_STDIN_EOF=1"}, poll: 2 * time.Second,
+		botEnv: []string{"METALD_STOP_ON_STDIN_EOF=1"}, poll: 2 * time.Second, botReady: time.Minute,
 		state: StateStopped, since: time.Now()}
 }
 
@@ -118,17 +118,23 @@ func (k *Keeper) Do(action string) error {
 		return ErrExternal
 	}
 	k.log.Info("keeper_action", "action", action)
-	go func() {
-		err := run()
-		k.mu.Lock()
-		k.busy = ""
-		k.mu.Unlock()
-		if err != nil {
-			k.log.Error("keeper_action_failed", "action", action, "error", err.Error())
-			k.set(StateCrashed, action+" failed: "+err.Error())
-		}
-	}()
+	go func() { k.finish(action, run()) }()
 	return nil
+}
+
+// finish ends an action.
+func (k *Keeper) finish(action string, err error) {
+	k.mu.Lock()
+	k.busy = ""
+	bot, model := k.bot, k.model
+	k.mu.Unlock()
+	// watch left these to the action, which may have looked before they went.
+	k.noteExit("model server", model)
+	k.noteExit("bot", bot)
+	if err != nil {
+		k.log.Error("keeper_action_failed", "action", action, "error", err.Error())
+		k.set(StateCrashed, action+" failed: "+err.Error())
+	}
 }
 
 // Wait blocks until no action is running; for tests and shutdown.
@@ -145,37 +151,37 @@ func (k *Keeper) Wait(ctx context.Context) {
 }
 
 func (k *Keeper) start() error {
-	s, err := readBotSettings(k.cfg.Bot.Config)
+	s, err := readBotSettings(k.cfg.Bot)
 	if err != nil {
 		return err
 	}
-	k.mu.Lock()
-	needModel, needBot := k.cfg.ModelServer != nil && !alive(k.model), !alive(k.bot)
-	k.mu.Unlock()
-	if needModel {
+	// One that is already up may be there from a start that timed out, so it is waited for too.
+	if k.cfg.ModelServer != nil {
 		if err := k.startModel(s.Model); err != nil {
 			return err
 		}
 	}
-	if needBot {
-		return k.startBot(s)
-	}
-	k.set(StateRunning, "")
-	return nil
+	return k.startBot(s)
 }
 
 func (k *Keeper) startModel(model string) error {
 	m := k.cfg.ModelServer
 	k.set(StateLoading, model)
-	p, err := launch(m.Exe, []string{"-config", m.Config, "-listen", m.Listen}, filepath.Dir(m.Exe), m.Log, m.ErrLog, nil)
-	if err != nil {
-		return fmt.Errorf("model server: %w", err)
+	k.mu.Lock()
+	p := k.model
+	k.mu.Unlock()
+	if !alive(p) {
+		var err error
+		p, err = launch(m.Exe, []string{"-config", m.Config, "-listen", m.Listen}, filepath.Dir(m.Exe), m.Log, m.ErrLog, nil)
+		if err != nil {
+			return fmt.Errorf("model server: %w", err)
+		}
+		go k.watch("model server", p)
+		k.log.Info("keeper_model_started", "pid", p.pid(), "model", model)
 	}
 	k.mu.Lock()
 	k.model, k.modelName = p, model
 	k.mu.Unlock()
-	go k.watch("model server", p)
-	k.log.Info("keeper_model_started", "pid", p.pid(), "model", model)
 
 	deadline := time.Now().Add(m.ReadyTimeout)
 	for {
@@ -232,20 +238,26 @@ func (k *Keeper) get(path string) ([]byte, bool) {
 func (k *Keeper) startBot(s botSettings) error {
 	b := k.cfg.Bot
 	k.set(StateStarting, "")
-	args := append([]string{"--config", b.Config}, b.Args...)
-	p, err := launch(b.Exe, args, b.Dir, b.Log, "", k.botEnv)
-	if err != nil {
-		return fmt.Errorf("bot: %w", err)
-	}
 	k.mu.Lock()
-	k.bot = p
+	p := k.bot
 	k.mu.Unlock()
-	go k.watch("bot", p)
-	k.log.Info("keeper_bot_started", "pid", p.pid())
+	if !alive(p) {
+		args := append([]string{"--config", b.Config}, b.Args...)
+		var err error
+		p, err = launch(b.Exe, args, b.Dir, b.Log, "", k.botEnv)
+		if err != nil {
+			return fmt.Errorf("bot: %w", err)
+		}
+		k.mu.Lock()
+		k.bot = p
+		k.mu.Unlock()
+		go k.watch("bot", p)
+		k.log.Info("keeper_bot_started", "pid", p.pid())
+	}
 
 	// Running once her status bridge answers; without one, once she has stayed up a few seconds.
-	deadline := time.Now().Add(time.Minute)
-	settled := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(k.botReady)
+	settled := p.since.Add(5 * time.Second)
 	for {
 		if p.exited() {
 			return fmt.Errorf("the bot stopped while starting (exit code %d); see its log", p.exitCode())
@@ -258,7 +270,7 @@ func (k *Keeper) startBot(s botSettings) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return errors.New("the bot didn't answer within a minute; see its log")
+			return fmt.Errorf("the bot didn't answer within %s; see its log", k.botReady)
 		}
 		time.Sleep(k.poll)
 	}
@@ -289,20 +301,27 @@ func (k *Keeper) bridge(s botSettings) json.RawMessage {
 	return body
 }
 
-// watch records a child that stopped by itself. During an action the action handles it.
+// watch records a child that stops by itself.
 func (k *Keeper) watch(what string, p *proc) {
 	<-p.done
-	k.mu.Lock()
-	current := k.bot == p || k.model == p
-	ours := k.busy != ""
-	k.mu.Unlock()
-	if !current || ours {
+	k.noteExit(what, p)
+}
+
+// noteExit records and drops a child that stopped by itself. During an action it does nothing: the
+// action may be stopping it, and notes any that did when it ends.
+func (k *Keeper) noteExit(what string, p *proc) {
+	if p == nil || !p.exited() {
 		return
 	}
-	k.log.Warn("keeper_child_exited", "what", what, "code", p.exitCode())
 	k.mu.Lock()
+	if k.busy != "" || (k.bot != p && k.model != p) {
+		k.mu.Unlock()
+		return
+	}
 	k.lastExit = &Exit{What: what, Code: p.exitCode(), At: time.Now().Unix()}
+	k.drop(p)
 	k.mu.Unlock()
+	k.log.Warn("keeper_child_exited", "what", what, "code", p.exitCode())
 	k.set(StateCrashed, fmt.Sprintf("the %s stopped by itself (exit code %d)", what, p.exitCode()))
 }
 
@@ -311,6 +330,7 @@ func (k *Keeper) stopBot() {
 	p := k.bot
 	k.mu.Unlock()
 	if !alive(p) {
+		k.forget(p)
 		return
 	}
 	k.set(StateStopping, "bot")
@@ -323,12 +343,21 @@ func (k *Keeper) stopBot() {
 func (k *Keeper) forget(p *proc) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.drop(p)
+}
+
+// drop is forget for a caller that holds the lock.
+func (k *Keeper) drop(p *proc) {
+	if p == nil || (k.bot != p && k.model != p) {
+		return
+	}
 	if k.bot == p {
 		k.bot = nil
 	}
 	if k.model == p {
 		k.model, k.modelName = nil, ""
 	}
+	p.close()
 }
 
 func (k *Keeper) stop() error {
@@ -343,10 +372,10 @@ func (k *Keeper) stop() error {
 		if resp, err := c.Get("http://" + k.cfg.ModelServer.Listen + "/unload"); err == nil {
 			resp.Body.Close()
 		}
-		m.stop(5 * time.Second)
-		k.forget(m)
+		m.stop(0) // llama-swap doesn't leave when its stdin closes, so there is nothing to wait for
 		k.log.Info("keeper_model_stopped")
 	}
+	k.forget(m)
 	k.set(StateStopped, "")
 	return nil
 }
@@ -371,7 +400,7 @@ func (k *Keeper) external() bool {
 	if m := k.cfg.ModelServer; m != nil && listening(m.Listen) {
 		return true
 	}
-	s, err := readBotSettings(k.cfg.Bot.Config)
+	s, err := readBotSettings(k.cfg.Bot)
 	return err == nil && s.AdminListen != "" && listening(s.AdminListen)
 }
 
@@ -398,7 +427,7 @@ func (k *Keeper) Status() Status {
 	if !mine && st.Busy == "" && (st.State == StateStopped || st.State == StateCrashed) && k.external() {
 		st.State, st.Detail = StateExternal, "started outside the keeper"
 	}
-	if s, err := readBotSettings(k.cfg.Bot.Config); err == nil {
+	if s, err := readBotSettings(k.cfg.Bot); err == nil {
 		st.Bot = k.bridge(s)
 	}
 	return st

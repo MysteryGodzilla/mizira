@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -31,15 +32,28 @@ func TestMain(m *testing.M) {
 		fakeBot()
 	case "model":
 		fakeModel()
+	case "child":
+		_ = http.ListenAndServe(os.Getenv("KEEPER_CHILD_ADDR"), http.NotFoundHandler())
+		os.Exit(1)
 	}
 	os.Exit(m.Run())
 }
 
 // fakeBot answers the status bridge on KEEPER_ADDR, and leaves when stdin closes (writing
 // KEEPER_MARK), unless KEEPER_STUBBORN; KEEPER_CRASH exits with code 3 shortly after starting.
+// KEEPER_CHILD_ADDR starts a child of its own, and KEEPER_GATE answers only once that file exists.
 func fakeBot() {
+	if os.Getenv("KEEPER_CHILD_ADDR") != "" {
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), "KEEPER_FAKE=child")
+		_ = child.Start()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/bridge", func(w http.ResponseWriter, r *http.Request) {
+		if gated() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer status-key" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -59,6 +73,15 @@ func fakeBot() {
 	os.Exit(0)
 }
 
+func gated() bool {
+	gate := os.Getenv("KEEPER_GATE")
+	if gate == "" {
+		return false
+	}
+	_, err := os.Stat(gate)
+	return err != nil
+}
+
 // fakeModel is llama-swap: m1 is listed as ready once /upstream/m1/health asked for it.
 func fakeModel() {
 	listen := ""
@@ -70,7 +93,7 @@ func fakeModel() {
 	var loaded atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("/running", func(w http.ResponseWriter, _ *http.Request) {
-		if loaded.Load() {
+		if loaded.Load() && !gated() {
 			_, _ = w.Write([]byte(`{"running":[{"model":"m1","state":"ready"}]}`))
 			return
 		}
@@ -213,6 +236,80 @@ func TestStopKillsABotThatWontLeave(t *testing.T) {
 	}
 }
 
+// A start that times out leaves its child up. Trying again used to take that as ready, and she was
+// "running" with no model loaded.
+func TestARetryWaitsForAChildThatIsStillNotReady(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	for _, slow := range []string{"bot", "model"} {
+		t.Run(slow, func(t *testing.T) {
+			_ = os.Remove(gate)
+			t.Setenv("KEEPER_GATE", gate)
+			r := newRig(t, slow == "model")
+			r.k.botReady = time.Second
+			if slow == "model" {
+				r.k.cfg.ModelServer.ReadyTimeout = time.Second
+			}
+			r.do(t, "start")
+			first := r.k.Status()
+			r.do(t, "start")
+			if st := r.k.Status(); st.State != StateCrashed {
+				t.Fatalf("second start with the %s still not ready: %+v, want it reported", slow, st)
+			}
+			if err := os.WriteFile(gate, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.do(t, "start")
+			st := r.k.Status()
+			if st.State != StateRunning || st.BotPID == 0 {
+				t.Fatalf("third start, ready now: %+v", st)
+			}
+			if (slow == "bot" && st.BotPID != first.BotPID) || st.ModelPID != first.ModelPID {
+				t.Errorf("a second copy was started: first %+v, now %+v", first, st)
+			}
+		})
+	}
+}
+
+// watch leaves an exit during an action to that action. One after its last look went unseen, and the
+// status said running with nobody there.
+func TestAnExitAsAnActionEndsIsReported(t *testing.T) {
+	r := newRig(t, false, "KEEPER_CRASH=1")
+	p, err := launch(r.k.cfg.Bot.Exe, nil, r.dir, "", "", r.k.botEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.k.mu.Lock()
+	r.k.bot, r.k.busy, r.k.state = p, "start", StateRunning
+	r.k.mu.Unlock()
+	r.k.watch("bot", p)
+	if st := r.k.Status(); st.State != StateRunning {
+		t.Fatalf("during the action: %+v", st)
+	}
+	r.k.finish("start", nil)
+	if st := r.k.Status(); st.State != StateCrashed || st.LastExit == nil || st.LastExit.Code != 3 {
+		t.Errorf("after the action: %+v, last exit %+v; want the crash", st, st.LastExit)
+	}
+}
+
+func TestAKilledBotTakesItsChildrenWithIt(t *testing.T) {
+	child := freeAddr(t)
+	r := newRig(t, false, "KEEPER_STUBBORN=1", "KEEPER_CHILD_ADDR="+child)
+	r.k.cfg.Bot.StopTimeout = 300 * time.Millisecond
+	r.do(t, "start")
+	waitFor(t, "the child to come up", func() bool { return listening(child) })
+	r.do(t, "stop")
+	waitFor(t, "the child to go", func() bool { return !listening(child) })
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("still waiting for %s", what)
+		}
+	}
+}
+
 func TestACopyStartedByHandIsLeftAlone(t *testing.T) {
 	r := newRig(t, false)
 	ln, err := net.Listen("tcp", r.botAddr) // her console, answering without the keeper
@@ -326,12 +423,19 @@ func TestModelFromConsoleOverride(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "bot.yml")
 	_ = os.WriteFile(cfg, []byte("model: openai/m1\ndatadir: "+filepath.ToSlash(dir)+"\n"), 0o600)
-	if s, _ := readBotSettings(cfg); s.Model != "m1" {
+	if s, _ := readBotSettings(Bot{Config: cfg}); s.Model != "m1" {
 		t.Errorf("model = %q, want m1 without its provider", s.Model)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "config-overrides.json"), []byte(`{"model":"openai/m2"}`), 0o600)
-	if s, _ := readBotSettings(cfg); s.Model != "m2" {
+	if s, _ := readBotSettings(Bot{Config: cfg}); s.Model != "m2" {
 		t.Errorf("model = %q, want the console's m2", s.Model)
+	}
+	// Relative paths are the bot's, from its own folder, wherever the keeper was started.
+	for _, datadir := range []string{"", "datadir: .\n"} {
+		_ = os.WriteFile(cfg, []byte("model: openai/m1\n"+datadir), 0o600)
+		if s, err := readBotSettings(Bot{Config: "bot.yml", Dir: dir}); s.Model != "m2" {
+			t.Errorf("relative paths with %q: model = %q (%v), want the console's m2", datadir, s.Model, err)
+		}
 	}
 }
 
