@@ -84,6 +84,8 @@ that order matters.
    isn't a configured style (`asked_style`: "soft pastel style") reaches it like a style, without a
    LoRA; otherwise it draws its default style. If it drops someone's name, it is asked
    once more; after that, the prompt is used as written.
+   It writes after the policy check, so `no_younger` turns anyone it made a teenager back into an
+   adult, unless the prompt that was checked had someone young in it.
 5. `bind_looks` puts each look right after its person's first mention. `IMAGE_PROMPT_CHARACTERS`
    lists anyone the prompt doesn't name.
 6. `group_line` adds a count and order for three or more people, then the style trigger goes in front.
