@@ -1,6 +1,6 @@
-# Metald
+# Mizira
 
-**Metald** is an IRC chatbot driven by an LLM. It is a fork of [pkdindustries/soulshack](https://github.com/pkdindustries/soulshack), licensed under GPL-3 like the original.
+**Mizira** is an IRC chatbot driven by an LLM. It is a fork of [B4reMetal/metald](https://github.com/B4reMetal/metald), itself a fork of [pkdindustries/soulshack](https://github.com/pkdindustries/soulshack), licensed under GPL-3 like both. The binary, the module path and much of this page still say metald.
 
 ## Features
 
@@ -21,8 +21,8 @@
 Requires Go 1.26+ and Python 3 for the plugins.
 
 ```bash
-git clone https://github.com/B4reMetal/metald.git
-cd metald
+git clone https://github.com/MysteryGodzilla/mizira.git
+cd mizira
 go build -o metald ./cmd/metald
 cp examples/chatbot.yml config.yml     # then edit server, channel, model, tools
 ./metald --config config.yml
@@ -30,13 +30,13 @@ cp examples/chatbot.yml config.yml     # then edit server, channel, model, tools
 
 ### Docker
 
-Images for `linux/amd64` and `linux/arm64` are built from `main` and rebuilt weekly for base-image security fixes:
+No image of this fork is published yet, so build it (upstream's `ghcr.io/b4remetal/metald` doesn't have what this fork adds). Where Actions is enabled, `.github/workflows/docker.yml` builds one for `linux/amd64` and `linux/arm64` from `main`, and again weekly for base-image security fixes.
 
 ```bash
-docker pull ghcr.io/b4remetal/metald:latest
+docker build . -t metald
 ```
 
-They contain the binary, Python 3, curl, jq, ffmpeg, a current yt-dlp and every shipped plugin. The image itself is never written to: everything the container reads or writes lives in one folder mounted at `/config`, and the container can run with `--read-only`.
+It contains the binary, Python 3, curl, jq, ffmpeg, a current yt-dlp and every shipped plugin. The image itself is never written to: everything the container reads or writes lives in one folder mounted at `/config`, and the container can run with `--read-only`.
 
 | path | contents |
 |---|---|
@@ -46,12 +46,12 @@ They contain the binary, Python 3, curl, jq, ffmpeg, a current yt-dlp and every 
 
 ```bash
 mkdir config
-docker run --rm --read-only -v $(pwd)/config:/config ghcr.io/b4remetal/metald:latest
+docker run --rm --read-only -v $(pwd)/config:/config metald
 # first start: writes config/config.yml from the example and stops; edit it, then
-docker run -d --name metald --read-only -v $(pwd)/config:/config ghcr.io/b4remetal/metald:latest
+docker run -d --name metald --read-only -v $(pwd)/config:/config metald
 ```
 
-`examples/docker-compose.yml` does the same. The container runs as an unprivileged user, so the mounted folder must be writable by it; on Linux, `chown` the folder to the uid the error message names, or add `--user $(id -u)`. To build the image yourself: `docker build . -t metald`.
+`examples/docker-compose.yml` does the same. The container runs as an unprivileged user, so the mounted folder must be writable by it; on Linux, `chown` the folder to the uid the error message names, or add `--user $(id -u)`.
 
 ## Configuration
 
@@ -59,7 +59,7 @@ Everything is set in one file, `config.yml`. Start from `examples/chatbot.yml`, 
 
 -   **Bot settings** are flat top-level keys named after the command-line flags: `nick`, `server`, `channel`, `model`, `tool`, `admins`, and so on. Each one can also be given as `--<name>` or as the environment variable `METALD_<NAME>`; a flag beats the environment, which beats `config.yml`. `./metald --help` lists them all.
 -   **Tool settings** go under `env:`: API keys, service URLs and tool prompts, named as each plugin documents them. The bot passes every entry to every tool it runs as an environment variable. A variable already set in the real environment (for example `docker run -e EXA_API_KEY=...`) takes precedence.
--   **Every prompt is configurable, and none is built in.** Twenty-one are required by the bot itself: `floorprompt`, `gatekeeperpreamble`, `gatekeeperpolicy`, `classifypreamble`, `replyscreenpolicy`, `memorypolicy`, `memoryframe`, `relevantframe`, `recapprompt`, `recapframe`, `backlogframe`, `toolretrynote`, `emptyreplynote`, `taskprompt`, `goalprompt`, `goalroundprompt`, `goalverifyprompt`, `delegateprompt`, `claimnudge`, `quotedpolicy` and `roommemoryframe`. The plugins' prompts and safety policies are required settings under `env:`. The bot refuses to start and names anything missing; `examples/chatbot.yml` carries the default text of all of them.
+-   **Every prompt is configurable, and none is built in.** The bot itself requires `floorprompt`, `gatekeeperpreamble`, `gatekeeperpolicy`, `classifypreamble`, `replyscreenpolicy`, `memorypolicy`, `memoryframe`, `relevantframe`, `recapprompt`, `recapframe`, `backlogframe`, `toolretrynote`, `emptyreplynote`, `taskprompt`, `goalprompt`, `goalroundprompt`, `goalverifyprompt`, `delegateprompt`, `claimnudge`, `quotedpolicy`, `roommemoryframe`, `selfnoteprompt`, `peoplenoteprompt`, `compactprompt`, `lookmergeprompt`, `sortprompt`, `presenceframe` and `timeframe`. The plugins' prompts and safety policies are required settings under `env:`. The bot refuses to start and names anything missing; `examples/chatbot.yml` carries the default text of all of them.
 -   **Changes made at runtime** with `+set`, `+admins`, `+tools restrict` or `+screen` are saved to `config-overrides.json` in the data directory and survive restarts. `config.yml` itself is never rewritten.
 
 A minimal file, with the required prompts omitted for brevity:
