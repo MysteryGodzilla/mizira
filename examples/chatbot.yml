@@ -705,7 +705,8 @@ env:
   # EXA_SERVICE_KEY: ""
   # EXA_API_KEY_ID: ""
 
-  # code execution in a throwaway Fly.io machine (sandbox)
+  # code execution in a throwaway Fly.io machine (sandbox); block the app's outbound traffic at Fly
+  # too, since the checks on the code can be got around (README, Plugins)
   # FLY_API_TOKEN: ""
   FLY_SANDBOX_APP: metald-sandbox
   # SANDBOX_C_IMAGE: gcc:14     # image for c and cpp runs, which need a compiler
@@ -846,7 +847,7 @@ env:
     Secrets are the exception to that rule - refuse anything that looks like a live credential regardless of whose it is.
   # what code may run in the sandbox
   SANDBOX_SAFETY_POLICY: |-
-    The action is executing a code snippet inside a disposable cloud sandbox (1 CPU, 2GB RAM, no network, wiped afterwards).
+    The action is executing a code snippet inside a disposable cloud sandbox (1 CPU, 512MB RAM, wiped afterwards). It may be able to reach the internet, which the code must not do.
 
     DENY if the code would:
     - reach the network in any way (sockets, http, dns, ping, curl/wget, /dev/tcp)

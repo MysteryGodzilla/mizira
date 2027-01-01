@@ -199,6 +199,8 @@ def terminate(origin, token, sandbox_id):
     except SandboxError as e:
         toollog.log_detail("sandbox", f"could not destroy machine {sandbox_id}: {e}")
 
+# These lists catch the obvious; a name put together at run time gets past them. What keeps code off the
+# network for certain is a Fly network policy on the app (README, Plugins).
 NETWORK_PATTERNS = (
     "socket", "urllib", "requests", "http.client", "httplib", "httpx",
     "ftplib", "telnetlib", "smtplib", "asyncio.open_connection", "pycurl",
