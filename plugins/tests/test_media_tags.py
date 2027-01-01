@@ -34,6 +34,21 @@ AUDIO = b"\xff\xf8audio-frames"
 FLAC = b"fLaC" + block(0, b"\x00" * 34) + block(4, b"workflow-json", last=True) + AUDIO
 
 
+class Id3Test(unittest.TestCase):
+    def tagged(self, size, rest):
+        return b"ID3\x04\x00\x00" + bytes([0, 0, size >> 7, size & 0x7F]) + rest
+
+    def test_the_tag_goes_and_the_audio_stays(self):
+        audio = b"\xff\xfb" + b"a" * 20
+        self.assertEqual(media.strip_id3(self.tagged(200, b"w" * 200 + audio)), audio)
+
+    def test_anything_unclear_is_left_alone(self):
+        for data in (b"", b"ID3", self.tagged(4, b"wwww"), self.tagged(4, b"www"), self.tagged(0, b"\xff\xfb"),
+                     self.tagged(4, b"wwww\xff"),  # one byte of audio: the check read past the end
+                     self.tagged(4, b"wwwwxx")):
+            self.assertEqual(media.strip_id3(data), data, data)
+
+
 class FlacTagTest(unittest.TestCase):
     def test_strip_then_tag_keeps_audio_and_only_our_tags(self):
         tagged = media.tag_flac(media.strip_flac_metadata(FLAC), {"LYRICS": "[Verse]\nla la", "TITLE": ""})

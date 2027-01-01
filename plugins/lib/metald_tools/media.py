@@ -19,7 +19,7 @@ def strip_id3(data: bytes) -> bytes:
     size = ((data[6] & 0x7F) << 21 | (data[7] & 0x7F) << 14
             | (data[8] & 0x7F) << 7 | (data[9] & 0x7F))
     end = 10 + size
-    if size <= 0 or end >= len(data):
+    if size <= 0 or end + 1 >= len(data):
         return data
     # Only trust the computed offset if real audio starts there.
     if not (data[end] == 0xFF and (data[end + 1] & 0xE0) == 0xE0):

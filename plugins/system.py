@@ -4,11 +4,7 @@
 
 import sys
 import json
-import os
-import shutil
 import subprocess
-import pwd
-import time
 
 def print_schema():
     schema = {
@@ -59,9 +55,9 @@ def execute(resource_json):
                 print("Error: Failed to run 'df' command.", file=sys.stderr)
                 sys.exit(1)
         if resource_type == "processes" or resource_type == "all":
-            # Get process information using ps command, including system and user time
+            # Names only: a full command line can hold a password or key.
             try:
-                result = subprocess.run(["ps", "-eo", "pid,ppid,user,args,%mem,%cpu"], capture_output=True, text=True, check=True)
+                result = subprocess.run(["ps", "-eo", "pid,ppid,user,comm,%mem,%cpu"], capture_output=True, text=True, check=True)
                 if result.stdout:
                     print(result.stdout.strip())
                 else:
@@ -72,7 +68,7 @@ def execute(resource_json):
         if resource_type == "docker" or resource_type == "all":
             # Get Docker container information using the docker command line
             try:
-                result = subprocess.run(["docker", "ps"], capture_output=True, text=True, check=True)
+                result = subprocess.run(["docker", "ps", "--format", "table {{.Names}}\t{{.Image}}\t{{.Status}}"], capture_output=True, text=True, check=True)
                 if result.stdout:
                     print(result.stdout.strip())
                 else:
