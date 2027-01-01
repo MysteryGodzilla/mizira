@@ -18,17 +18,20 @@ export const api = {
 export function events(handlers: {
   now: (n: NowPlaying) => void;
   queue: (q: Queue) => void;
-  /** The stream can't be held open (no EventSource, or the server refused it): fall back to polling. */
-  closed: () => void;
+  /** The connection is open. */
+  up: () => void;
+  /** It isn't (no EventSource, the server refused it, or it dropped and is being retried): poll meanwhile. */
+  down: () => void;
 }): () => void {
   if (typeof EventSource === "undefined") {
-    handlers.closed();
+    handlers.down();
     return () => {};
   }
   const es = new EventSource("api/events");
   es.addEventListener("now", (e) => handlers.now(JSON.parse(e.data)));
   es.addEventListener("queue", (e) => handlers.queue(JSON.parse(e.data)));
-  // EventSource retries on its own; it only gives up (CLOSED) on an error response such as a full server.
-  es.onerror = () => { if (es.readyState === EventSource.CLOSED) handlers.closed(); };
+  es.onopen = handlers.up;
+  // EventSource retries a dropped connection on its own, and gives up on an error response such as a full server.
+  es.onerror = handlers.down;
   return () => es.close();
 }

@@ -28,11 +28,10 @@
       if (box) resync(s, box);
       return;
     }
-    const ok = await mz.act(async () => {
-      const r = await mz.api.set(s.key, value);
-      if (r.warning) throw new Error(`${s.key} ${r.value}: ${r.warning}`);
-    }, `${s.key} set to ${value}`);
+    let warning = "";
+    const ok = await mz.act(async () => { warning = (await mz.api.set(s.key, value)).warning ?? ""; }, `${s.key} set to ${value}`);
     if (ok) delete draft[s.key];
+    if (warning) mz.say(`${s.key} set to ${value}. Warning: ${warning}`);
     if (box) resync(s, box);
   }
 
