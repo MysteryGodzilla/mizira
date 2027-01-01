@@ -128,14 +128,18 @@ type ResetResult struct {
 // only an admin clears it (+recap clear).
 func ResetConversation(cfg *config.Configuration, sys core.System, session sessions.Session, lockKey, keepRequest, by string, log *slog.Logger) ResetResult {
 	var r ResetResult
+	// Cancelled before the history goes, so a request finishing now can't write into the cleared one.
+	r.Cancelled = core.Requests().CancelKey(lockKey, keepRequest)
 	// Before Clear, so the rebuilt history starts from the operator's prompt.
 	r.PersonaCleared = restoreOperatorPrompt(cfg, session, lockKey, by, log)
+	mu := core.CommitLock(session)
+	mu.Lock()
 	session.Clear()
+	mu.Unlock()
 	core.Backlog().Clear(session.GetName())
 	// Back to the default model as well as a clean history, so one command returns the bot to a
 	// known-good state.
 	r.ModelRestored = restoreDefaultModel(cfg, sys, by, log)
-	r.Cancelled = core.Requests().CancelKey(lockKey, keepRequest)
 	r.LockWasHeld = core.ResetRequestLock(lockKey)
 	log.Info("session_reset", "source", by, "lock_key", lockKey, "lock_was_held", r.LockWasHeld)
 	return r

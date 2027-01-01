@@ -7,6 +7,7 @@ package core
 import (
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	_ "modernc.org/sqlite"
@@ -72,6 +73,22 @@ func OpenContextDB(path string) (*ContextDB, error) {
 		return nil, fmt.Errorf("create context schema: %w", err)
 	}
 	return &ContextDB{db: db}, nil
+}
+
+// CheckpointStores moves both databases' write-ahead logs into their main files at shutdown, so a copy
+// of the .db file alone has everything. They stay open: background work may still be recording its end.
+func CheckpointStores() {
+	checkpoint := func(name string, db *sql.DB) {
+		if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			slog.Warn("checkpoint_failed", "db", name, "error", err.Error())
+		}
+	}
+	if c, err := Context(); err == nil {
+		checkpoint("context", c.db)
+	}
+	if m, err := Memories(); err == nil {
+		checkpoint("memories", m.db)
+	}
 }
 
 // Close closes the database.

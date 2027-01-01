@@ -138,9 +138,10 @@ func (p *PollyLLM) ChatCompletionStream(chatCtx core.ChatContextInterface, req *
 		if err != nil && err.Error() == "max iterations exceeded" && resp != nil {
 			chatCtx.GetLogger().Warn("agent_max_iterations", "iterations", resp.IterationCount)
 			cb.flush()
-			commitExchange(chatCtx.GetSession(),
-				append(takePending(req), redactRefusedArguments(resp.AllMessages)...))
-			logReplies(chatCtx, resp.AllMessages)
+			if commitExchange(chatCtx, chatCtx.GetSession(),
+				append(takePending(req), redactRefusedArguments(resp.AllMessages)...)) {
+				logReplies(chatCtx, resp.AllMessages)
+			}
 			if !cb.hadContent {
 				output <- outOfSteps
 			}
@@ -157,7 +158,7 @@ func (p *PollyLLM) ChatCompletionStream(chatCtx core.ChatContextInterface, req *
 					"buffered_bytes", held, "queued_lines", queued)
 			}
 			// Keep the question so the conversation still shows it was asked.
-			commitExchange(chatCtx.GetSession(), takePending(req))
+			commitExchange(chatCtx, chatCtx.GetSession(), takePending(req))
 			output <- genericBackendError
 			return
 		}
@@ -183,8 +184,11 @@ func (p *PollyLLM) ChatCompletionStream(chatCtx core.ChatContextInterface, req *
 			chatCtx.GetLogger().Info("reply_line_limit", "limit", cfg.Bot.MaxReplyLines)
 		}
 
-		commitExchange(chatCtx.GetSession(),
-			append(takePending(req), redactRefusedArguments(reply)...))
+		if !commitExchange(chatCtx, chatCtx.GetSession(),
+			append(takePending(req), redactRefusedArguments(reply)...)) {
+			chatCtx.GetLogger().Debug("exchange_discarded_cancelled")
+			return
+		}
 		logReplies(chatCtx, reply)
 		MaybeFold(cfg, chatCtx.GetSession())
 

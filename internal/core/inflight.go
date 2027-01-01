@@ -53,6 +53,16 @@ func untrackInflight(id uint64) {
 	}
 }
 
+// Drain waits up to limit for every request to finish, and reports whether they all did.
+func Drain(limit time.Duration) bool {
+	for end := time.Now().Add(limit); len(InflightRequests()) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
 // InflightRequests is every request now waiting or running, oldest first.
 func InflightRequests() []Inflight {
 	var out []Inflight
