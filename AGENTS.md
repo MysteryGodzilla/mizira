@@ -52,7 +52,7 @@ plugins/lib/metald_tools/  shared library for tools (on PYTHONPATH via --pluginl
 plugins/mcp/           MCP server definitions
 plugins/tests/         plugin unit tests (python3 -m unittest discover -s plugins/tests)
 custom-plugins/        site-specific tools, git-ignored except its README (in Docker: /config/plugins)
-.github/workflows/docker.yml  publishes ghcr.io image (amd64+arm64) from main and weekly
+.github/workflows/checks.yml  every required check; docker.yml (ghcr.io image from main and weekly) and go.yml (release on a tag) need it to pass
 ```
 
 ## Rules that are not obvious from the code

@@ -1,0 +1,76 @@
+# Copyright (C) 2026 MysteryGodzilla
+# Part of Mizira, a fork of metald (github.com/B4reMetal/metald)
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Everything AGENTS.md asks for before a change is done. Pull requests run it directly; the image and
+# release workflows call it and publish nothing unless it passes.
+name: checks
+
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          echo "$unformatted"
+          test -z "$unformatted"
+      - run: go vet ./...
+      - run: GOOS=windows go vet ./...
+      - name: Build without cgo, as the image does
+        run: CGO_ENABLED=0 go build ./...
+      - run: go test -race -count=1 ./...
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # Only news.py and weather.py need it; the rest use the standard library.
+      - run: pip install requests
+      - run: python -m unittest discover -s plugins/tests
+      - name: Radio API
+        working-directory: contrib/radio
+        run: python -m unittest
+
+  pages:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - source: web/admin
+            built: internal/admin/dist
+          - source: web/radio
+            built: contrib/radio/www
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: ${{ matrix.source }}
+      - run: npm run check
+        working-directory: ${{ matrix.source }}
+      - run: npm test --if-present
+        working-directory: ${{ matrix.source }}
+      - run: npm run build
+        working-directory: ${{ matrix.source }}
+      - name: The committed build matches its source
+        run: |
+          git status --porcelain -- ${{ matrix.built }}
+          test -z "$(git status --porcelain -- ${{ matrix.built }})"
