@@ -62,8 +62,20 @@ func ScreenOutgoing(ctx irc.ChatContextInterface, reply string) (bool, string) {
 		return false, "reproduces the system prompt"
 	}
 
-	allowed, reason := core.Classify(ctx, cfg.Bot.ReplyScreenPolicy, "reply", neutralNicks(ctx, reply), false)
+	allowed, reason := core.Classify(ctx, cfg.Bot.ReplyScreenPolicy, "reply", neutralLinks(ctx, neutralNicks(ctx, reply)), false)
 	return allowed, reason
+}
+
+// neutralLinks swaps the links the bot's own tools handed out for "(link)": finished pictures were
+// withheld because their address "reveals infrastructure hostname".
+func neutralLinks(ctx irc.ChatContextInterface, reply string) string {
+	return linkPattern.ReplaceAllStringFunc(reply, func(raw string) string {
+		u := cleanLink(raw)
+		if _, own := ownHosts.Load(linkHost(u)); !own || !isVouched(ctx.GetRequestID(), u) {
+			return raw
+		}
+		return "(link)" + strings.TrimPrefix(raw, u)
+	})
 }
 
 // neutralName stands in for nicks in a reply under review.

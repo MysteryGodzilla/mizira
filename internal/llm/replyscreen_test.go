@@ -6,6 +6,7 @@ package llm
 
 import (
 	"gopkg.in/yaml.v3"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -221,5 +222,34 @@ func TestNeutralNicksCoversOtherBots(t *testing.T) {
 	got := neutralNicks(ctx, "um... [otherbot], please queue it up! and helperbot too")
 	if got != "um... [Sam], please queue it up! and Sam too" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// Two finished pictures were lost in November: the screen took their address for a leaked hostname.
+func TestAPictureLinkIsNotShownToTheReplyScreen(t *testing.T) {
+	var seen string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen = string(body)
+		w.Write([]byte(`{"choices":[{"message":{"content":"ALLOW"}}]}`))
+	}))
+	defer srv.Close()
+	ctx := mocktest.NewMockContext().WithSystem(mocktest.NewMockSystem())
+	cfg := ctx.GetConfig()
+	cfg.Bot.FilterNicks = []string{ctx.GetSource()}
+	cfg.API.OpenAIURL = srv.URL
+	result := "url: https://drawn.example.com/a.png\nposted"
+	learnOwnHosts(result)
+	vouchLinks(ctx.GetRequestID(), result)
+	t.Cleanup(func() { forgetLinks(ctx.GetRequestID()) })
+
+	ScreenOutgoing(ctx, "here (https://drawn.example.com/a.png). also https://drawn.example.com/admin and http://db.example.com:8080/x")
+	if strings.Contains(seen, "drawn.example.com/a.png") || !strings.Contains(seen, "here ((link)).") {
+		t.Errorf("the picture's address went to the screen: %s", seen)
+	}
+	for _, still := range []string{"drawn.example.com/admin", "db.example.com:8080"} {
+		if !strings.Contains(seen, still) {
+			t.Errorf("%s was hidden from the screen", still)
+		}
 	}
 }
