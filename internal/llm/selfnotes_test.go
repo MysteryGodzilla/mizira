@@ -52,6 +52,35 @@ func TestParseSelfNotes(t *testing.T) {
 	}
 }
 
+// Over half the logged proposals kept their quote inside the note, and a quoted last word lost its
+// closing mark.
+func TestNotesAreTidied(t *testing.T) {
+	for _, c := range []struct{ line, text, why string }{
+		{`NOTE: Botty likes rain. WHY: "rain again"`, "Botty likes rain.", "rain again"},
+		{`NOTE: Botty likes rain WHY: “rain again” and “more rain”`, "Botty likes rain", `"rain again" and "more rain"`},
+		{`NOTE: Botty likes rain (WHY: rain again)`, "Botty likes rain", "rain again"},
+		{`NOTE: bob says Botty isn't a "good girl" | WHY: "good girl?" (waiting for approval)`, `bob says Botty isn't a "good girl"`, "good girl?"},
+		{`NOTE: "Botty likes rain"`, "Botty likes rain", ""},
+		{`NOTE: bob asks Botty why: she says rain`, "bob asks Botty why: she says rain", ""},
+	} {
+		got := parseSelfNotes(c.line, "Botty")
+		if len(got) != 1 || got[0].text != c.text || got[0].why != c.why {
+			t.Errorf("%s\n got %+v", c.line, got)
+		}
+	}
+	for _, c := range []struct{ line, text, why string }{
+		{`FACT: bob | He’s moving to the coast. WHY: "packing boxes"`, "bob’s moving to the coast.", "packing boxes"},
+		{`FACT: bob | he likes tea | WHY: tea`, "bob likes tea", "tea"},
+		{`FACT: bob | likes tea WHY: tea`, "bob likes tea", "tea"},
+		{`FACT: bob | bob says hello a lot | WHY: hello`, "bob says hello a lot", "hello"},
+	} {
+		got := parsePeopleNotes(c.line, []string{"alice", "bob"})
+		if len(got) != 1 || got[0].text != c.text || got[0].why != c.why {
+			t.Errorf("%s\n got %+v", c.line, got)
+		}
+	}
+}
+
 // One fold's proposals are saved pending; the same proposals from a later fold are not saved again,
 // and nothing pending is room memory yet.
 func TestProposeSelfNotesSavesNewOnesOnly(t *testing.T) {
