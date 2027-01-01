@@ -150,6 +150,8 @@ func runRound(parent context.Context, cfg *config.Configuration, sys core.System
 	runningTasks.Store(task.ID, cancel)
 	defer runningTasks.Delete(task.ID)
 	defer cancel()
+	// So +stop ends it too. No source: ignoring its owner doesn't.
+	defer core.Requests().Track(fmt.Sprintf("task:%d", task.ID), tctx.GetRequestID(), "", cancel)()
 
 	resumed := prepareTaskSession(tctx, cfg)
 	msg := roundMessage(cfg, task, resumed)
@@ -173,8 +175,14 @@ func runRound(parent context.Context, cfg *config.Configuration, sys core.System
 	r.timedOut = errors.Is(tctx.Err(), context.DeadlineExceeded)
 	r.evidence = roundEvidence(tctx.GetSession().GetHistory())
 
-	if current, ok := store.Get(task.Network, task.ID); ok && current.Status == core.TaskCancelled {
-		log.Info("task_cancelled", "duration_ms", r.ran.Milliseconds())
+	if current, ok := store.Get(task.Network, task.ID); ok {
+		if current.Status == core.TaskCancelled {
+			log.Info("task_cancelled", "duration_ms", r.ran.Milliseconds())
+			return
+		}
+		task = current // with the checklist and notes this round wrote
+	}
+	if interrupted(tctx, store, task, log) {
 		return
 	}
 	switch task.Kind {
@@ -185,6 +193,16 @@ func runRound(parent context.Context, cfg *config.Configuration, sys core.System
 	default:
 		endTask(tctx, store, task, nick, r, log)
 	}
+}
+
+// interrupted reports whether +stop or a shutdown ended the round, and puts the work back in the queue.
+func interrupted(ctx context.Context, store *core.TaskStore, task core.Task, log *slog.Logger) bool {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	store.Release(task.ID)
+	log.Info("task_interrupted")
+	return true
 }
 
 // roundMessage is what a round opens with, by kind.
@@ -233,7 +251,11 @@ func endGoalRound(ctx irc.ChatContextInterface, cfg *config.Configuration, store
 	result := strings.Join(r.lines, "\n")
 	verdict := Verdict{Kind: "continue", Reason: "the last round ran out of time; work in smaller steps and save progress with task__note"}
 	if !r.timedOut {
-		verdict = verifyGoal(cfg, task, r.evidence)
+		verdict = reviewerAway
+		core.WithModelGate(ctx, func() { verdict = verifyGoal(cfg, task, r.evidence) })
+		if interrupted(ctx, store, task, log) {
+			return
+		}
 	}
 	roundNo := task.Runs + 1
 	log.Info("goal_reviewed", "round", roundNo, "verdict", verdict.Kind, "reason", truncate(verdict.Reason, 200))

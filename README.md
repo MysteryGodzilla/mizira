@@ -238,7 +238,7 @@ These run inside the bot and are listed in `tool:` by name:
 -   `history__search`: search what was said in this channel over the last `historydays`, including lines not addressed to the bot. Private messages are never logged.
 -   `task__start`: background work. Enabling it also loads:
     -   `task__schedule` (do something once, later) and `goal__propose` (suggest a goal the person accepts with `+goal accept`);
-    -   `todo__set`, `todo__update` and `task__note`, which exist only inside background work and keep its checklist and notes, and `task__delegate`, which hands a focused sub-question to a helper with its own short budget and returns the answer to the work (one at a time, so background work never holds more than two model slots; a helper cannot delegate further).
+    -   `todo__set`, `todo__update` and `task__note`, which exist only inside background work and keep its checklist and notes, and `task__delegate`, which hands a focused sub-question to a helper with its own short budget and returns the answer to the work (one at a time, under the work's own model slot; a helper cannot delegate further).
 
     Background work runs apart from the conversation with its own budget (`taskmaxtime`, `taskmaxiterations`), one round at a time per network, resumes after a restart, and posts its result where it was asked for (long results as a paste). A goal runs in rounds; after each one a reviewer (`goalverifyprompt`) checks what the round actually did against the goal's criteria and either passes it, sends it back with feedback, or stops it. Background work never gets the channel-management tools and cannot start more background work.
 

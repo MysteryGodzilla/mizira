@@ -8,9 +8,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexschlessinger/pollytool/tools"
 
+	"B4reMetal/metald/internal/core"
 	"B4reMetal/metald/internal/irc"
 	mocktest "B4reMetal/metald/internal/testing"
 )
@@ -37,6 +39,25 @@ func TestDelegateAnswersBackToTheWork(t *testing.T) {
 	}
 	if len(chatCtx.Replies) != 0 {
 		t.Errorf("a helper wrote to the channel: %q", chatCtx.Replies)
+	}
+}
+
+// The round waiting for the helper holds the only model slot there is.
+func TestDelegateWorksUnderItsRoundsSlot(t *testing.T) {
+	sys := mocktest.NewMockSystem()
+	sys.LLM = &mocktest.MockLLM{Responses: []string{"42"}}
+	session, _ := sys.SessionStore.Get("task/net/9")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ctx = irc.InjectContext(ctx, mocktest.NewMockContext().WithSystem(sys).WithSession(session))
+	old := core.Concurrency()
+	core.SetConcurrency(1)
+	defer core.SetConcurrency(old)
+
+	var out string
+	core.WithRequestLock(ctx, "task:9", "task", func() { out, _ = runDelegate(ctx, tools.Args{"instruction": "six times seven?"}) }, nil)
+	if !strings.Contains(out, "42") {
+		t.Errorf("delegate = %q, want the helper's answer", out)
 	}
 }
 
