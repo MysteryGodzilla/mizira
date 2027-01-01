@@ -154,8 +154,8 @@ func TestEveryAPICallNeedsTheToken(t *testing.T) {
 
 func TestNoTokenNoServer(t *testing.T) {
 	s := New(Config{Networks: []string{"net"}}, &fakeTasks{}, &fakeReminders{}, &fakeWork{}, Feeds{}, slog.Default())
-	if err := s.Run(context.Background(), "127.0.0.1:0"); err == nil {
-		t.Fatal("Run started without a token")
+	if _, err := s.Listen("127.0.0.1:0"); err == nil {
+		t.Fatal("listening without a token")
 	}
 }
 
@@ -362,6 +362,32 @@ func TestSignInThroughTheAuthProxy(t *testing.T) {
 	}
 	if _, out := r.call(t, "GET", "/api/v1/whoami", "s3cret", ""); out["via"] != "token" {
 		t.Errorf("whoami by token = %v", out)
+	}
+}
+
+// DNS rebinding: a hostile page points its own name at this address, and its script sends the header.
+func TestTheProxyHeaderCountsOnlyUnderOurNames(t *testing.T) {
+	r := newRig(t)
+	r.srv.cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	r.srv.cfg.UserHeader, r.srv.cfg.Users = "X-Authentik-Username", []string{"alice"}
+	r.srv.cfg.Hosts = []string{"bot.example.com"}
+	for host, want := range map[string]int{
+		"bot.example.com": http.StatusOK, "Bot.Example.com:443": http.StatusOK, "bot.example.com.": http.StatusOK,
+		"127.0.0.1:8080": http.StatusOK, "[::1]:8080": http.StatusOK, "localhost:8080": http.StatusOK,
+		"evil.example.net:8080": http.StatusUnauthorized, "bot.example.com.evil.example.net": http.StatusUnauthorized,
+		"127.0.0.1.evil.example.net": http.StatusUnauthorized,
+	} {
+		req, _ := http.NewRequest("GET", r.ts.URL+"/api/v1/whoami", nil)
+		req.Host = host
+		req.Header.Set("X-Authentik-Username", "alice")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("opened as %q: %d, want %d", host, resp.StatusCode, want)
+		}
 	}
 }
 

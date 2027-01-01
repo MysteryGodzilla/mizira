@@ -58,6 +58,21 @@ func TestBridgeWithoutStatusTokenTakesOnlyTheConsoleToken(t *testing.T) {
 	}
 }
 
+// A dashboard polling beside someone guessing at the console's token must not keep wiping the count.
+func TestTheStatusTokenDoesNotClearWrongConsoleTokens(t *testing.T) {
+	r, _ := newBridgeRig(t)
+	for range authFailures - 1 {
+		r.callFrom(t, "10.0.0.5", "GET", "/api/v1/whoami", "guess")
+	}
+	if code := r.callFrom(t, "10.0.0.5", "GET", "/api/v1/bridge", "status-key"); code != http.StatusOK {
+		t.Fatalf("status token: %d, want 200", code)
+	}
+	r.callFrom(t, "10.0.0.5", "GET", "/api/v1/whoami", "guess")
+	if code := r.callFrom(t, "10.0.0.5", "GET", "/api/v1/whoami", "s3cret"); code != http.StatusTooManyRequests {
+		t.Errorf("after %d wrong tokens: %d, want 429", authFailures, code)
+	}
+}
+
 func TestBridgeSaysWhatSheIsDoing(t *testing.T) {
 	r, m := newBridgeRig(t)
 	last := time.Now().Add(-time.Minute)

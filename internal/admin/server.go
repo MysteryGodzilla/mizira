@@ -40,6 +40,8 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	UserHeader     string
 	Users          []string
+	// Hosts are the names the page is opened under through the proxy; an address or localhost needs none.
+	Hosts []string
 }
 
 // Server is the operator page for one bot process.
@@ -63,23 +65,28 @@ func New(cfg Config, tasks TaskService, reminders ReminderService, work WorkServ
 		client: &http.Client{Timeout: 5 * time.Second}}
 }
 
-// Run serves until ctx ends. It refuses to start without a token: the page can stop work, so it is
-// never open, and the token is the way in when the auth proxy is down.
-func (s *Server) Run(ctx context.Context, addr string) error {
+// Listen takes the address to serve on. It refuses to without a token: the page can stop work, so it
+// is never open, and the token is the way in when the auth proxy is down.
+func (s *Server) Listen(addr string) (net.Listener, error) {
 	if s.cfg.Token == "" {
-		return errors.New("admintoken is empty")
+		return nil, errors.New("admintoken is empty")
 	}
 	if err := CheckListen(addr); err != nil {
-		return err
+		return nil, err
 	}
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	return net.Listen("tcp", addr)
+}
+
+// Serve answers on ln until ctx ends.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shut)
 	}()
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
@@ -125,9 +132,10 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 }
 
 // proxyUser is the user an auth proxy signed in, or "". The header is believed only from a trusted
-// proxy's address, so someone reaching this server directly can't claim to be anyone.
+// proxy's address, so someone reaching this server directly can't claim to be anyone, and only under a
+// name of ours, so a page whose own name was pointed at this address can't either (DNS rebinding).
 func (s *Server) proxyUser(r *http.Request) string {
-	if len(s.cfg.Users) == 0 || s.cfg.UserHeader == "" {
+	if len(s.cfg.Users) == 0 || s.cfg.UserHeader == "" || !s.ourHost(r.Host) {
 		return ""
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -143,6 +151,19 @@ func (s *Server) proxyUser(r *http.Request) string {
 		return ""
 	}
 	return user
+}
+
+// ourHost reports whether a request's Host is one of Hosts, localhost or a plain address.
+func (s *Server) ourHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	if _, err := netip.ParseAddr(host); err == nil || strings.EqualFold(host, "localhost") {
+		return true
+	}
+	return slices.ContainsFunc(s.cfg.Hosts, func(h string) bool { return strings.EqualFold(h, host) })
 }
 
 type statusRecorder struct {

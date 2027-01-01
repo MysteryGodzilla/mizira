@@ -288,10 +288,14 @@ maxconcurrent: 3
 # statustoken: ""
 # Sign in through an auth proxy (e.g. Traefik forward auth with Authentik) instead of
 # typing the token: requests from admintrustedproxies whose adminuserheader names one
-# of adminusers are let in. Point those proxies at adminlisten; nobody else should be
-# able to reach it with that header. The token keeps working.
+# of adminusers are let in. Point those proxies at adminlisten, and have them drop that
+# header from what visitors send; nobody else should be able to reach it with that header.
+# adminhosts is the name the page is opened under: without it a signed-in user is let in
+# only by address or localhost, since a hostile page could point its own name here. The
+# token keeps working.
 # admintrustedproxies: [127.0.0.1]
 # adminusers: [alice]
+# adminhosts: [bot.example.com]
 # adminuserheader: X-Authentik-Username
 
 promptfloor: true

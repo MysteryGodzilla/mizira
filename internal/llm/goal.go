@@ -34,6 +34,8 @@ type Verdict struct {
 	Reason string
 }
 
+var reviewerAway = Verdict{Kind: "continue", Reason: "the reviewer was unavailable; keep going and check your own work"}
+
 // parseGoalVerdict reads the first line that starts with DONE, CONTINUE or STUCK. Anything else means
 // another round: a reviewer that cannot be read must not end a goal.
 func parseGoalVerdict(answer string) Verdict {
@@ -101,7 +103,7 @@ func roundEvidence(history []messages.ChatMessage) string {
 	return out
 }
 
-// verifyGoal asks the reviewer whether the round met the goal.
+// verifyGoal asks the reviewer whether the round met the goal. Call it holding the model gate.
 func verifyGoal(cfg *config.Configuration, task core.Task, evidence string) Verdict {
 	user := "GOAL: " + task.Objective +
 		"\nSUCCESS CRITERIA: " + orNone(task.Criteria) +
@@ -111,7 +113,7 @@ func verifyGoal(cfg *config.Configuration, task core.Task, evidence string) Verd
 		"\n--- END ---"
 	answer, err := oneShot(cfg, cfg.Bot.GoalVerifyPrompt, user, 4096, 0, goalVerifyTimeout)
 	if err != nil {
-		return Verdict{Kind: "continue", Reason: "the reviewer was unavailable; keep going and check your own work"}
+		return reviewerAway
 	}
 	return parseGoalVerdict(answer)
 }

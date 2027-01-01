@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -282,9 +283,10 @@ func (s *TaskStore) Get(network string, id int64) (Task, bool) {
 	return s.getLocked(network, id)
 }
 
-// Claim marks the next due task on a network as running and returns it.
+// Claim marks the next due task on a network as running and returns it. Nothing is due while the bot is
+// paused or stopped.
 func (s *TaskStore) Claim(network string) (Task, bool) {
-	if s.Paused(network) {
+	if s.Paused(network) || Halted() {
 		return Task{}, false
 	}
 	s.db.mu.Lock()
@@ -429,6 +431,15 @@ func (s *TaskStore) List(network string, recent int) ([]Task, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// Release puts a task whose run was interrupted back in the queue, as if that run hadn't started.
+func (s *TaskStore) Release(id int64) {
+	s.db.mu.Lock()
+	defer s.db.mu.Unlock()
+	if _, err := s.db.db.Exec(`UPDATE tasks SET status = ? WHERE id = ? AND status = ?`, TaskQueued, id, TaskRunning); err != nil {
+		slog.Warn("task_release_failed", "task", id, "error", err.Error())
+	}
 }
 
 // Requeue puts tasks a restart interrupted back in the queue, and returns how many.

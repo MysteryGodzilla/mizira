@@ -366,15 +366,24 @@ func startAdmin(ctx context.Context, cfg *config.Configuration, nets []*config.S
 	}
 	srv, err := admin.NewFromCore(admin.Config{Token: cfg.Bot.AdminToken, StatusToken: cfg.Bot.StatusToken, Version: "v" + Version, Networks: names,
 		Started: time.Now(), ComfyURL: os.Getenv("COMFYUI_URL"), RadioURL: os.Getenv("RADIO_API_URL"),
-		TrustedProxies: proxies, UserHeader: cfg.Bot.AdminUserHeader, Users: cfg.Bot.AdminUsers}, core.GetLogger())
+		TrustedProxies: proxies, UserHeader: cfg.Bot.AdminUserHeader, Users: cfg.Bot.AdminUsers,
+		Hosts: cfg.Bot.AdminHosts}, core.GetLogger())
 	if err != nil {
 		core.GetLogger().Error("admin_failed", "error", err.Error())
 		return false
 	}
 	srv.WithMizira(console{cfg: cfg, sys: sys, nets: nets, cmds: cmds})
+	if len(cfg.Bot.AdminUsers) > 0 && len(cfg.Bot.AdminHosts) == 0 {
+		core.GetLogger().Warn("admin_no_hosts", "hint", "set adminhosts to the name the auth proxy serves the page under, or its users are refused there")
+	}
+	ln, err := srv.Listen(cfg.Bot.AdminListen)
+	if err != nil {
+		core.GetLogger().Error("admin_failed", "error", err.Error())
+		return false
+	}
+	core.GetLogger().Info("admin_listening", "addr", cfg.Bot.AdminListen)
 	go func() {
-		core.GetLogger().Info("admin_listening", "addr", cfg.Bot.AdminListen)
-		if err := srv.Run(ctx, cfg.Bot.AdminListen); err != nil {
+		if err := srv.Serve(ctx, ln); err != nil {
 			core.GetLogger().Error("admin_failed", "error", err.Error())
 		}
 	}()

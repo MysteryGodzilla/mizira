@@ -31,8 +31,8 @@ const (
 	delegateAnswerMax  = 6000
 )
 
-// delegateSlots caps delegates at one at a time: with the work's own round that is two model slots,
-// which leaves chat at least one of the default three (maxconcurrent).
+// delegateSlots caps delegates at one at a time: each works under its round's own model slot, which the
+// round doesn't use while it waits for the answer.
 var delegateSlots = make(chan struct{}, 1)
 
 var delegateCounter atomic.Uint64
@@ -108,7 +108,7 @@ func runDelegate(ctx context.Context, args tools.Args) (string, error) {
 
 	start := time.Now()
 	var lines []string
-	core.WithRequestLock(d, "delegate:"+key, "delegate", func() {
+	core.WithHeldGate("delegate:"+key, "delegate", chatCtx.GetSource(), func() {
 		out, err := Complete(d, fmt.Sprintf("(nick:%s) %s", chatCtx.GetSource(), irc.SanitizeUserMessage(instruction)))
 		if err != nil {
 			return
@@ -118,7 +118,7 @@ func runDelegate(ctx context.Context, args tools.Args) (string, error) {
 				lines = append(lines, line)
 			}
 		}
-	}, nil)
+	})
 	chatCtx.GetLogger().Info("delegate_finished", "task", parent, "lines", len(lines),
 		"duration_ms", time.Since(start).Milliseconds())
 
