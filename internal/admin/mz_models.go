@@ -41,7 +41,10 @@ func (s *Server) switchModel(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Model string `json:"model"`
 	}
-	if !decode(w, r, &in) || in.Model == "" {
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Model == "" {
 		fail(w, http.StatusBadRequest, `send {"model": "<id>"}`)
 		return
 	}

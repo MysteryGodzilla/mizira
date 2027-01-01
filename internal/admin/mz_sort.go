@@ -5,8 +5,6 @@
 package admin
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -60,8 +58,7 @@ func (s *Server) sortApply(w http.ResponseWriter, r *http.Request) {
 		Network string     `json:"network"`
 		Items   []SortView `json:"items"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
-		fail(w, http.StatusBadRequest, "send a JSON body")
+	if !decodeUpTo(w, r, &in, bigBody) {
 		return
 	}
 	if !s.knownNetwork(w, in.Network) {

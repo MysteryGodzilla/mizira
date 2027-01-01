@@ -5,9 +5,7 @@
 package admin
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -246,9 +244,7 @@ func (s *Server) compactApply(w http.ResponseWriter, r *http.Request) {
 		BasedOn []int64  `json:"basedOn"`
 		Facts   []string `json:"facts"`
 	}
-	// A whole subject's facts: allow more than the usual small body.
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
-		fail(w, http.StatusBadRequest, "send a JSON body")
+	if !decodeUpTo(w, r, &in, bigBody) {
 		return
 	}
 	if !s.knownNetwork(w, in.Network) {
