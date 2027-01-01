@@ -70,9 +70,10 @@ func TestImageStylesSetting(t *testing.T) {
 	if v, err := SetToolSetting("IMAGE_STYLES", styles); err != nil || strings.Count(v, "\n") != 1 || strings.Contains(v, "\r") {
 		t.Fatalf("set = %q, %v", v, err)
 	}
-	for _, bad := range []string{"soyuz | draw | 1 | Soviet cartoon", "x1 | draw | 1 | | d | https://evil.example.com/x | " + sha, "a\x07b"} {
+	for _, bad := range []string{"soyuz | draw | 1 | Soviet cartoon", "x1 | draw | 1 | | d | https://evil.example.com/x | " + sha, "a\x07b",
+		styles + "\n" + strings.Repeat(" ", maxToolSettingLines-len(styles)) + "x"} {
 		if _, err := SetToolSetting("IMAGE_STYLES", bad); err == nil {
-			t.Errorf("%q was accepted", bad)
+			t.Errorf("%.80q was accepted", bad)
 		}
 	}
 

@@ -603,6 +603,11 @@ func TestToolSettingsFromTheConsole(t *testing.T) {
 			t.Errorf("%s %s = %d, want 400", c[0], c[1], code)
 		}
 	}
+	// The picture styles are a list of up to 12,000 characters.
+	long := strings.Repeat("soyuz | draw | 1\\n", 12000/17)
+	if code, _ := r.call(t, "PUT", "/api/v1/toolsettings/IMAGE_GEN_PER_HOUR", "s3cret", `{"value":"`+long+`"}`); code != http.StatusOK || len(m.toolSetting) < 11900 {
+		t.Errorf("a long list = %d, %d characters arrived", code, len(m.toolSetting))
+	}
 	if code, out := r.call(t, "DELETE", "/api/v1/toolsettings/IMAGE_GEN_PER_HOUR", "s3cret", ""); code != http.StatusOK || out["value"] != "5" {
 		t.Errorf("reset = %d %v", code, out)
 	}

@@ -167,7 +167,10 @@ func (s *Server) setSetting(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Value *string `json:"value"`
 	}
-	if !decode(w, r, &in) || in.Value == nil {
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Value == nil {
 		fail(w, http.StatusBadRequest, `send {"value": "..."}`)
 		return
 	}
@@ -205,7 +208,10 @@ func (s *Server) switchTool(w http.ResponseWriter, r *http.Request) {
 		Spec string `json:"spec"`
 		On   *bool  `json:"on"`
 	}
-	if !decode(w, r, &in) || in.Spec == "" || in.On == nil {
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Spec == "" || in.On == nil {
 		fail(w, http.StatusBadRequest, `send {"spec": "...", "on": true|false}`)
 		return
 	}
@@ -223,7 +229,10 @@ func (s *Server) restrictTool(w http.ResponseWriter, r *http.Request) {
 		Spec      string `json:"spec"`
 		AdminOnly *bool  `json:"adminOnly"`
 	}
-	if !decode(w, r, &in) || in.Spec == "" || in.AdminOnly == nil {
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Spec == "" || in.AdminOnly == nil {
 		fail(w, http.StatusBadRequest, `send {"spec": "...", "adminOnly": true|false}`)
 		return
 	}
@@ -267,12 +276,12 @@ func (s *Server) setToolSetting(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Value *string `json:"value"`
 	}
-	if !decode(w, r, &in) || in.Value == nil {
-		fail(w, http.StatusBadRequest, `send {"value": "..."}`)
+	// Each setting has its own length limit, checked where it is set.
+	if !decodeUpTo(w, r, &in, bigBody) {
 		return
 	}
-	if len(*in.Value) > maxSettingValue {
-		fail(w, http.StatusBadRequest, "the value is too long")
+	if in.Value == nil {
+		fail(w, http.StatusBadRequest, `send {"value": "..."}`)
 		return
 	}
 	key, by := r.PathValue("key"), s.who(r)

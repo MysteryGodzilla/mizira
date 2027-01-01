@@ -97,8 +97,13 @@ func (s *Server) mzPeopleRoutes(api *http.ServeMux) {
 }
 
 // decode reads a small JSON body into v.
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(v); err != nil {
+func decode(w http.ResponseWriter, r *http.Request, v any) bool { return decodeUpTo(w, r, v, 4<<10) }
+
+// bigBody is for bodies that hold a whole list: a subject's memories, the picture styles.
+const bigBody = 64 << 10
+
+func decodeUpTo(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	if err := json.NewDecoder(io.LimitReader(r.Body, limit)).Decode(v); err != nil {
 		fail(w, http.StatusBadRequest, "send a JSON body")
 		return false
 	}
