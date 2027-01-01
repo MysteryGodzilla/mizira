@@ -245,10 +245,10 @@ func TestCheckListen(t *testing.T) {
 	}
 }
 
-func TestRunRefusesEveryInterface(t *testing.T) {
+func TestListenRefusesEveryInterface(t *testing.T) {
 	r := newRig(t)
-	if err := r.srv.Run(t.Context(), ":0"); err == nil || !strings.Contains(err.Error(), "every interface") {
-		t.Fatalf("Run(:0) = %v", err)
+	if _, err := r.srv.Listen(":0"); err == nil || !strings.Contains(err.Error(), "every interface") {
+		t.Fatalf("Listen(:0) = %v", err)
 	}
 }
 

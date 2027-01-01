@@ -94,7 +94,8 @@ func (s *Server) bridgeAuth(next http.HandlerFunc) http.Handler {
 			fail(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		if client != "" {
+		// The status token is no proof of the console's, so it doesn't clear wrong guesses at that one.
+		if client != "" && tokenIs(got, s.cfg.Token) {
 			s.auth.succeed(client)
 		}
 		next(w, r)

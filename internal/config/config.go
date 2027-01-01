@@ -122,6 +122,7 @@ type BotConfig struct {
 	AdminTrustedProxies []string
 	AdminUsers          []string
 	AdminUserHeader     string
+	AdminHosts          []string
 	// PluginLib is put on PYTHONPATH so tools can import metald_tools.
 	PluginLib     string
 	CommandPrefix string
@@ -343,6 +344,7 @@ func GetFlags() []cli.Flag {
 		&cli.StringFlag{Name: "statustoken", Usage: "bearer token for the operator page's read-only status bridge only (empty = admintoken only)", Sources: src("statustoken", "METALD_STATUSTOKEN")},
 		&cli.StringSliceFlag{Name: "admintrustedproxies", Usage: "auth proxy addresses or ranges whose user header the operator page believes", Sources: src("admintrustedproxies", "METALD_ADMINTRUSTEDPROXIES")},
 		&cli.StringSliceFlag{Name: "adminusers", Usage: "users the auth proxy may sign in to the operator page (empty = none)", Sources: src("adminusers", "METALD_ADMINUSERS")},
+		&cli.StringSliceFlag{Name: "adminhosts", Usage: "names the operator page is opened under through the auth proxy", Sources: src("adminhosts", "METALD_ADMINHOSTS")},
 		&cli.StringFlag{Name: "adminuserheader", Value: "X-Authentik-Username", Usage: "request header carrying the auth proxy's signed-in user", Sources: src("adminuserheader", "METALD_ADMINUSERHEADER")},
 		&cli.StringFlag{Name: "commandprefix", Value: "+", Usage: "what starts a command, e.g. + or ! (punctuation only)", Sources: src("commandprefix", "METALD_COMMANDPREFIX")},
 		&cli.StringFlag{Name: "pluginlib", Value: "plugins/lib", Usage: "shared Python library for tools, added to PYTHONPATH", Sources: src("pluginlib", "METALD_PLUGINLIB")},
@@ -586,6 +588,7 @@ func NewConfiguration(c *cli.Command) *Configuration {
 			StatusToken:         c.String("statustoken"),
 			AdminTrustedProxies: c.StringSlice("admintrustedproxies"),
 			AdminUsers:          c.StringSlice("adminusers"),
+			AdminHosts:          c.StringSlice("adminhosts"),
 			AdminUserHeader:     c.String("adminuserheader"),
 			PluginLib:           c.String("pluginlib"),
 			CommandPrefix:       c.String("commandprefix"),
