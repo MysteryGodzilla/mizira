@@ -100,6 +100,10 @@ prevent that "double", so check a change against `test_imagegen_runpod.py` befor
 ## Edits
 
 - `image_url` is an earlier picture. Its host must be in `IMAGE_EDIT_HOSTS`.
+- A restyling style sent without `image_url` (`mendEditStyle`, in Go): the picture is the one of ours the
+  request links to, or the latest in the conversation when it points at one ("the last image", "edit")
+  or names the style. A style nobody asked for is dropped then, and when they want a new picture
+  ("an image of bob"). Anything else gets the tool's "Not done", and the model may correct it once.
 - An edit is a short instruction (`edit_prompt`), never expanded, because expanding it redraws the
   whole scene.
 - `dressed()` spells out a saved outfit for "back in her default outfit".

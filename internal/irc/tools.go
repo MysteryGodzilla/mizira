@@ -126,10 +126,13 @@ func (a *AdminOnlyTool) Execute(ctx context.Context, args map[string]any) (strin
 	if !chatCtx.IsAdmin() {
 		// Spelled out: a bare "not authorized" was read in chat as a usage limit that had run out.
 		return fmt.Sprintf("Not allowed: this tool is for admins only right now and %s isn't one. "+
-			"It isn't a usage limit and nothing is broken. Say so plainly; don't retry it for them.", chatCtx.GetSource()), nil
+			"It isn't a usage limit and nothing is broken. Say so plainly; %s", chatCtx.GetSource(), DontRetry), nil
 	}
 	return a.Tool.Execute(ctx, args)
 }
+
+// DontRetry ends a refusal that no other call of this request can get past.
+const DontRetry = "don't retry it for them."
 
 // PeopleOnlyTool wraps a tool so it refuses calls made for another bot's line: a person could
 // otherwise ask a bot to ask, and get round the tool's per-person limits.
@@ -148,8 +151,9 @@ func (p *PeopleOnlyTool) Execute(ctx context.Context, args map[string]any) (stri
 		return "", err
 	}
 	if chatCtx.IsBotLine() {
-		return fmt.Sprintf("Not allowed: this tool is only used for people, not for other bots (%s). "+
-			"Say so plainly; don't retry it for them.", chatCtx.Speaker()), nil
+		// The channel reads the first sentence when this was a picture.
+		return fmt.Sprintf("Not allowed: only people can ask for this, not other bots. %s is a bot: say so plainly; %s",
+			chatCtx.Speaker(), DontRetry), nil
 	}
 	return p.Tool.Execute(ctx, args)
 }
