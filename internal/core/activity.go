@@ -5,7 +5,7 @@
 package core
 
 import (
-	"sort"
+	"slices"
 	"sync"
 	"time"
 )
@@ -44,12 +44,17 @@ func ToolEnded(id uint64) {
 // ActiveTools is every tool call running now, oldest first.
 func ActiveTools() []ActiveTool {
 	activity.Lock()
-	out := make([]ActiveTool, 0, len(activity.tools))
-	for _, t := range activity.tools {
-		out = append(out, t)
+	defer activity.Unlock()
+	// By id, not time: tools called together start within one tick of the clock.
+	ids := make([]uint64, 0, len(activity.tools))
+	for id := range activity.tools {
+		ids = append(ids, id)
 	}
-	activity.Unlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].Since.Before(out[j].Since) })
+	slices.Sort(ids)
+	out := make([]ActiveTool, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, activity.tools[id])
+	}
 	return out
 }
 
