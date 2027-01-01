@@ -748,6 +748,33 @@ class RunPodImageTests(unittest.TestCase):
         self.assertTrue(reply.startswith("url: "), reply)
         self.assertIn("raising her middle finger at the sunset", sent["wf"]["4"]["inputs"]["prompt"])
 
+    def test_the_prompt_writer_makes_nobody_a_teenager(self):
+        # The policy check passed "two women kissing"; the prompt writer then wrote teenagers.
+        asked = "two girls kissing against a brick wall"
+        for refined, want in [
+            ("Two teenage girls kissing by a wall", "Two young adult women kissing by a wall"),
+            ("an adolescent boy and a schoolgirl", "a young adult man and a young adult woman"),
+            ("a 16-year-old girl holds a teenager", "a young adult woman holds a young adult"),
+            ("two high school girls, an anime-style teen girl", "two young adult women, an anime-style young adult woman"),
+            ("a beautiful young girl named alice", "a beautiful young adult woman named alice"),
+            ("a teenage couple in high school uniforms", "a young adult couple in high school uniforms"),
+            ("two women in their 20s, a 35-year-old man", "two women in their 20s, a 35-year-old man"),
+            ("two girls in gothic lolita dresses", "two girls in gothic lolita dresses"),
+        ]:
+            self.assertEqual(imagegen.no_younger(refined, asked), want)
+        # Asked for with a child in it, it was checked as that.
+        for asked in ("a mother and her little girl flying a kite", "a teenager skateboarding", "alice with two kids"):
+            self.assertEqual(imagegen.no_younger("a teenage girl laughing", asked), "a teenage girl laughing", asked)
+        sent = {}
+        with patch.object(imagegen, "PER_HOUR", 0), \
+                patch.object(imagegen, "_refine", lambda *a: "two teenage girls kissing in an alley"), \
+                patch.object(imagegen, "refine_prompt", REFINE_PROMPT), \
+                patch.object(imagegen.chat, "endpoint", lambda name: {"url": "", "model": "", "key": ""}), \
+                patch.object(runpod, "run", lambda wf, *a, **k: sent.update(wf=wf) or {"images": [b"png"], "texts": ["SAFE"]}):
+            reply = imagegen.generate_image("two girls kissing", 1024, 1024, requested_by="alice", request="two girls kissing")
+        self.assertTrue(reply.startswith("url: "), reply)
+        self.assertEqual(sent["wf"]["4"]["inputs"]["prompt"], "two young adult women kissing in an alley")
+
     def test_role_before_a_name_dresses_them(self):
         # "volleyball bob": the chat model gave him a volleyball uniform, and he played in his apron.
         bob = {"name": "bob", "look": "adult rat man", "outfit": "a black apron"}

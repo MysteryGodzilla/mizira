@@ -1028,13 +1028,42 @@ def as_written(prompt: str, people: list) -> str:
     return " ".join([prompt.rstrip().rstrip(".") + "."] + dressed) if dressed else prompt
 
 
+# Words that put someone under 18.
+_TEEN = r"(?:pre-?teen|teen(?:age[dr]?)?|adolescent|under-?age|high[ -]school|middle[ -]school)"
+_AGE = r"(?:(?:\d|1[0-7]|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)[ -]years?[ -]old)"
+YOUNG_ONE = re.compile(rf"(?i)\b(?:(?:{_TEEN}|{_AGE}|young|little)[\s,]+(?:{_TEEN}[\s,]+)?((?:anime|japanese)[\s,]+)?|school[ -]?)"
+                       r"(girl|boy)(s?)\b")
+YOUNG_NOUN = re.compile(rf"(?i)\b(?:(?:pre-?)?teen(?:ager)?s|(?:pre-?)?teenager|adolescents|high[ -]schoolers?|{_AGE}s)\b")
+YOUNG_WORD = re.compile(rf"(?i)\b(?:{_TEEN}|{_AGE})\b(?![ -]+(?:uniform|building|gym|hallway|corridor|classroom|rooftop|roof))")
+CHILDREN = re.compile(r"(?i)\b(?:child|children|kids?|toddlers?|bab(?:y|ies)|infants?|daughters?|sons?)\b(?!['’-])")
+
+
+def no_younger(refined: str, prompt: str) -> str:
+    """The prompt writer's prompt, with anyone it made a teenager an adult again. It writes after the
+    policy check: "two girls kissing" passed as adults and came back as "two teenage girls kissing". A
+    prompt that asked for someone young was checked as that, and is left alone."""
+    if any(r.search(prompt) for r in (YOUNG_ONE, YOUNG_NOUN, YOUNG_WORD, CHILDREN)):
+        return refined
+
+    def grown(m):
+        one = {"girl": "wom", "boy": "m"}[m.group(2).lower()]
+        return "young adult " + (m.group(1) or "") + one + ("en" if m.group(3) else "an")
+    out = YOUNG_ONE.sub(grown, refined)
+    out = YOUNG_NOUN.sub(lambda m: "young adult" + ("s" if m.group(0).lower().endswith("s") else ""), out)
+    out = YOUNG_WORD.sub("young adult", out)
+    if out == refined:
+        return refined
+    toollog.log_detail("image_gen", "prompt writer made someone under 18; adults again")
+    return re.sub(r"\b([Aa])n (?=young adult)", r"\1 ", out)
+
+
 def refined_with_names(prompt: str, people: list, style: dict = None) -> str:
     """The prompt writer's prompt, still naming everyone with a set look the prompt names; asked again
     once, then the prompt as written. It wrote "a man ... and a second man" for alice and bob, and their
     looks went on whoever the picture showed, outfits swapped."""
     named = [p for p in people if p.get("look") and mentions(prompt, p["name"])]
     for _ in range(2):
-        refined = refine_prompt(prompt, json.dumps(people), style)
+        refined = no_younger(refine_prompt(prompt, json.dumps(people), style), prompt)
         missing = [p["name"] for p in named if not mentions(refined, p["name"])]
         if not missing:
             return refined
