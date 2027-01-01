@@ -32,6 +32,7 @@ public addresses (checked on every redirect, and the connection pinned to the ch
 import hashlib
 import hmac
 import http.client
+import io
 import ipaddress
 import json
 import os
@@ -82,6 +83,11 @@ DJ_LUFS = float(os.environ.get("RADIO_DJ_LUFS", "-14"))  # songs master near -14
 REQUEST_ALLOW = [ipaddress.ip_network(n.strip(), strict=False)
                  for n in os.environ.get("RADIO_REQUEST_ALLOW", "").split(",") if n.strip()]
 EVENTS_MAX = int(os.environ.get("RADIO_EVENTS_MAX", "200"))  # each listening page holds a thread
+WORKERS_MAX = EVENTS_MAX + 100
+REQUEST_SECONDS = 20  # for a whole request to arrive
+BODY_MAX = 65536
+REQUESTS = {}  # key id -> how many of its songs are being fetched and queued right now
+REQUESTS_LOCK = threading.Lock()
 
 
 def telnet(command):
@@ -101,7 +107,7 @@ def flac_tags(path):
         with open(path, "rb") as f:
             if f.read(4) != b"fLaC":
                 return tags
-            while True:
+            for _ in range(128):  # blocks and comments are as many as the file says: a real one has a few
                 header = f.read(4)
                 if len(header) < 4:
                     return tags
@@ -111,13 +117,16 @@ def flac_tags(path):
                 elif body := f.read(length):
                     i = 4 + int.from_bytes(body[:4], "little")
                     count, i = int.from_bytes(body[i:i + 4], "little"), i + 4
-                    for _ in range(count):
-                        n = int.from_bytes(body[i:i + 4], "little")
-                        key, _, value = body[i + 4:i + 4 + n].decode(errors="replace").partition("=")
+                    for _ in range(min(count, 1000)):
+                        end = i + 4 + int.from_bytes(body[i:i + 4], "little")
+                        if i + 4 > len(body) or end > len(body):
+                            break
+                        key, _, value = body[i + 4:end].decode(errors="replace").partition("=")
                         tags[key.upper()] = value
-                        i += 4 + n
+                        i = end
                 if header[0] & 0x80:
                     return tags
+            return tags
     except OSError:
         return tags
 
@@ -600,10 +609,13 @@ def fetch(url, max_mb=None):
     max_mb = max_mb or FETCH_MAX_MB
     deadline, cap = time.monotonic() + FETCH_SECONDS, int(max_mb * 1024 * 1024)
     for _ in range(5):
-        u = urllib.parse.urlsplit(url)
+        try:
+            u = urllib.parse.urlsplit(url)
+            port = u.port or (443 if u.scheme == "https" else 80)
+        except ValueError:
+            raise FetchError("that isn't a working link")
         if u.scheme not in ("http", "https") or not u.hostname:
             raise FetchError("only http and https links can be queued")
-        port = u.port or (443 if u.scheme == "https" else 80)
         if port not in (80, 443):
             raise FetchError("links must use the standard web ports")
         conn = (PinnedHTTPS if u.scheme == "https" else PinnedHTTP)(u.hostname, port, public_address(u.hostname),
@@ -620,14 +632,14 @@ def fetch(url, max_mb=None):
             if int(r.getheader("Content-Length") or 0) > cap:
                 raise FetchError(f"the file is over {max_mb:g} MB")
             data = bytearray()
-            while chunk := r.read(65536):
+            while chunk := r.read1(65536):  # read() would wait out a trickle to fill its buffer
                 data += chunk
                 if len(data) > cap:
                     raise FetchError(f"the file is over {max_mb:g} MB")
                 if time.monotonic() > deadline:
                     raise FetchError("the download took too long")
             return bytes(data)
-        except (OSError, http.client.HTTPException) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
             raise FetchError(f"couldn't download that link ({e.__class__.__name__})")
         finally:
             conn.close()
@@ -650,19 +662,31 @@ def audio_kind(data):
 
 
 def request(kid, body):
-    """Queue a song from any public link for an API key holder, within the key's limits."""
+    """Queue a song from any public link for an API key holder, within the key's limits. A place is taken
+    before the download, which can last a while, so requests sent together can't pass the limits."""
     now = time.time()
-    with KEYS_LOCK:
-        keys = load_keys()
-        rec = keys[kid]
+    with REQUESTS_LOCK:
+        with KEYS_LOCK:
+            rec = load_keys()[kid]
+        mine, queued = REQUESTS.get(kid, 0), pending() + [h[0] for h in list(HELD)]
         recent = [t for t in rec.get("recent", []) if t > now - 86400]
-        if KEY_DAILY_MAX and len(recent) >= KEY_DAILY_MAX:
+        if KEY_DAILY_MAX and len(recent) + mine >= KEY_DAILY_MAX:
             return 429, {"error": f"this key has queued {KEY_DAILY_MAX} songs today; try again tomorrow"}
-    waiting = sum(1 for p in pending() + [h[0] for h in HELD] if meta_for(p).get("key_id") == kid)
-    if KEY_WAITING_MAX and waiting >= KEY_WAITING_MAX:
-        return 429, {"error": f"this key already has {waiting} songs waiting; let them play first"}
-    if len(pending()) + len(HELD) >= QUEUE_MAX:
-        return 429, {"error": f"the queue is full ({QUEUE_MAX} tracks)"}
+        waiting = sum(1 for p in queued if meta_for(p).get("key_id") == kid) + mine
+        if KEY_WAITING_MAX and waiting >= KEY_WAITING_MAX:
+            return 429, {"error": f"this key already has {waiting} songs waiting; let them play first"}
+        if len(queued) + sum(REQUESTS.values()) >= QUEUE_MAX:
+            return 429, {"error": f"the queue is full ({QUEUE_MAX} tracks)"}
+        REQUESTS[kid] = mine + 1
+    try:
+        return admitted(kid, rec, body, now)
+    finally:
+        with REQUESTS_LOCK:
+            REQUESTS[kid] -= 1
+
+
+def admitted(kid, rec, body, now):
+    """request(), once the key has a place."""
     dj = body.get("dj") is True
     if body.get("song"):
         if dj:
@@ -841,7 +865,58 @@ def broadcaster():
             time.sleep(2)  # the player is restarting
 
 
+class Arriving(io.RawIOBase):
+    """Reads a request off its socket, all of it within REQUEST_SECONDS however slowly it trickles in."""
+
+    def __init__(self, sock):
+        self.sock, self.until = sock, time.monotonic() + REQUEST_SECONDS
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        left, patience = self.until - time.monotonic(), self.sock.gettimeout()
+        if left <= 0:
+            raise TimeoutError("the request took too long to arrive")
+        self.sock.settimeout(left)
+        try:
+            return self.sock.recv_into(buffer)
+        finally:
+            self.sock.settimeout(patience)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True  # open event streams must not hold up a restart
+
+    def __init__(self, *args):
+        self.workers = threading.BoundedSemaphore(WORKERS_MAX)
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        if not self.workers.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.workers.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.workers.release()
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30  # a client that stops reading its answer
+    command = path = "-"  # until a request has been read; log_message uses them
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(Arriving(self.connection))
+
     def reply(self, status, obj):
         data = json.dumps(obj).encode()
         self.send_response(status)
@@ -950,9 +1025,13 @@ class Handler(BaseHTTPRequestHandler):
         kid = key_from(self.headers.get("Authorization", "")) if self.path == "/request" else None
         if not (kid or self.authorized()) or (self.path == "/request" and not kid):
             return self.reply(401, {"error": "unauthorized (a missing, wrong or revoked key)"})
-        n = min(int(self.headers.get("Content-Length") or 0), 65536)
+        length = self.headers.get("Content-Length") or "0"
+        if not re.fullmatch(r"[0-9]{1,9}", length):
+            return self.reply(400, {"error": "bad content length"})
+        if int(length) > BODY_MAX:
+            return self.reply(413, {"error": f"a request may be {BODY_MAX // 1024} KB at most"})
         try:
-            body = json.loads(self.rfile.read(n) or b"{}")
+            body = json.loads(self.rfile.read(int(length)) or b"{}")
         except ValueError:
             return self.reply(400, {"error": "bad json"})
         body = body if isinstance(body, dict) else {}
@@ -994,6 +1073,4 @@ if __name__ == "__main__":
     threading.Thread(target=fingerprint_library, daemon=True).start()
     resume_holds()
     threading.Thread(target=release_held, daemon=True).start()
-    server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
-    server.daemon_threads = True  # open event streams must not hold up a restart
-    server.serve_forever()
+    Server(("0.0.0.0", 8080), Handler).serve_forever()

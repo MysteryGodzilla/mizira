@@ -6,6 +6,7 @@ import importlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -297,6 +298,45 @@ class KeysTest(ApiCase):
         self.assertEqual(status, 429)
         self.assertIn("waiting", out["error"])
 
+    def test_requests_sent_together_cannot_pass_the_limits(self):
+        for limit in ("KEY_DAILY_MAX", "KEY_WAITING_MAX", "QUEUE_MAX"):
+            with self.subTest(limit):
+                api.KEY_DAILY_MAX = api.KEY_WAITING_MAX = api.QUEUE_MAX = 9
+                setattr(api, limit, 1)
+                kid = self.key()["id"]
+                fetching, go, first = threading.Event(), threading.Event(), []
+
+                def fetch(url, *cap):
+                    fetching.set()
+                    go.wait(5)
+                    return FLAC
+                api.fetch = fetch
+                t = threading.Thread(target=lambda: first.append(api.request(kid, {"url": "https://example.com/a.flac"})))
+                t.start()
+                fetching.wait(5)
+                second = threading.Thread(target=lambda: first.append(api.request(kid, {"url": "https://example.com/b.flac"})))
+                second.start()
+                second.join(0.5)  # refused while the first is still downloading
+                go.set()
+                t.join(5), second.join(5)
+                self.assertEqual(sorted(status for status, _ in first), [200, 429])
+
+    def test_a_failed_download_gives_its_place_back(self):
+        api.KEY_DAILY_MAX, kid = 1, self.key()["id"]
+
+        def fetch(url, *cap):
+            raise api.FetchError("gone")
+        good, api.fetch = api.fetch, fetch
+        self.assertEqual(api.request(kid, {"url": "https://example.com/a.flac"})[0], 400)
+        api.fetch = good
+        self.assertEqual(api.request(kid, {"url": "https://example.com/a.flac"})[0], 200)
+
+    def test_a_link_that_cannot_be_read_is_refused(self):
+        importlib.reload(api)  # the real fetch
+        for url in ("http://example.com:99999/a.mp3", "http://[::1/a.mp3", "ftp://example.com/a.mp3"):
+            with self.assertRaises(api.FetchError, msg=url):
+                api.fetch(url)
+
     def test_requests_can_be_limited_to_addresses(self):
         self.assertTrue(api.request_allowed("198.51.100.7"))  # no list: open
         api.REQUEST_ALLOW = [api.ipaddress.ip_network("203.0.113.0/24")]
@@ -465,8 +505,7 @@ class EventsTest(ApiCase):
     def setUp(self):
         super().setUp()
         api.listeners = lambda: 3
-        self.server = api.ThreadingHTTPServer(("127.0.0.1", 0), api.Handler)
-        self.server.daemon_threads = True
+        self.server = api.Server(("127.0.0.1", 0), api.Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -528,6 +567,62 @@ class EventsTest(ApiCase):
         self.assertEqual((status, meta["title"], meta["lyrics"]), (200, "first", "la"))
         self.assertEqual(self.get("/meta/gone.flac")[0], 404)
         self.assertEqual(self.get("/meta/..%2Fkeys.json")[0], 404)
+
+
+    def raw(self, *parts, pause=0.0):
+        """What the server answers to bytes sent as they are, b"" if it just hangs up."""
+        with socket.create_connection(self.server.server_address, timeout=5) as s:
+            try:
+                for part in parts:
+                    s.sendall(part)
+                    time.sleep(pause)
+                return s.recv(4096)
+            except ConnectionError:
+                return b""
+
+    def post(self, length, body=b""):
+        return self.raw(b"POST /skip HTTP/1.1\r\nAuthorization: Bearer t\r\nContent-Length: " + length + b"\r\n\r\n" + body)
+
+    def test_a_length_that_is_no_length_is_refused(self):
+        for length, status in ((b"-1", b"400"), (b"ten", b"400"), (b"1e3", b"400"), (b"70000", b"413"), (b"2", b"200")):
+            self.assertIn(b" " + status + b" ", self.post(length, b"{}").split(b"\r\n")[0], length)
+
+    def test_a_client_that_trickles_its_request_is_cut_off(self):
+        api.REQUEST_SECONDS = 0.3
+        started = time.monotonic()
+        self.assertEqual(self.raw(b"GET /now HTTP/1.1\r\n", *[b"X: y\r\n"] * 100, pause=0.05), b"")
+        self.assertEqual(self.raw(b"POST /skip HTTP/1.1\r\nAuthorization: Bearer t\r\nContent-Length: 90\r\n\r\n",
+                                  *[b" "] * 80, pause=0.05), b"")
+        self.assertLess(time.monotonic() - started, 4)
+
+    def test_nonsense_gets_an_answer(self):
+        self.assertIn(b"400", self.raw(b"nonsense\r\n\r\n"))
+
+    def test_there_are_only_so_many_connections_at_once(self):
+        self.server.workers = threading.BoundedSemaphore(1)
+        with socket.create_connection(self.server.server_address, timeout=5):
+            time.sleep(0.2)
+            self.assertEqual(self.raw(b"GET /queue HTTP/1.1\r\n\r\n"), b"")
+        for _ in range(50):
+            if b" 200 " in self.raw(b"GET /queue HTTP/1.1\r\n\r\n"):
+                return
+            time.sleep(0.05)
+        self.fail("no connection was let in after the first had gone")
+
+
+class FlacTagsTest(ApiCase):
+    def tags(self, comments, count):
+        body = (0).to_bytes(4, "little") + count.to_bytes(4, "little")
+        body += b"".join(len(c).to_bytes(4, "little") + c for c in comments)
+        path = os.path.join(api.LIBRARY, "x.flac")
+        with open(path, "wb") as f:
+            f.write(b"fLaC" + bytes([0x84]) + len(body).to_bytes(3, "big") + body)
+        return api.flac_tags(path)
+
+    def test_a_file_that_lies_about_its_comments_costs_nothing(self):
+        self.assertEqual(self.tags([b"title=x"], 1), {"TITLE": "x"})
+        self.assertEqual(self.tags([b"title=x"], 0xFFFFFFFF), {"TITLE": "x"})
+        self.assertLessEqual(len(self.tags([b"k%d=v" % i for i in range(5000)], 5000)), 1000)
 
 
 class SecondsTest(ApiCase):
