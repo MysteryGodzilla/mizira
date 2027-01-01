@@ -395,7 +395,7 @@ func (h *callbackHandler) onComplete(response *messages.ChatMessage) {
 	// A tool that made something answers "url: ..."; if the reply didn't post that link, the channel
 	// would never see what was made.
 	if h.lastToolURL != "" && (!h.hadContent || h.overBudget || !strings.Contains(h.visible.String(), h.lastToolURL)) {
-		h.chatCtx.GetLogger().Warn("reply_missing_tool_url", "url", h.lastToolURL)
+		h.chatCtx.GetLogger().Info("reply_missing_tool_url", "url", h.lastToolURL)
 		h.overBudget = false // let the url itself through
 		// Its own line, not the end of the reply's last one; the chunker drops the empty line otherwise.
 		h.chunker.Write("\n" + h.lastToolURL + "\n")
